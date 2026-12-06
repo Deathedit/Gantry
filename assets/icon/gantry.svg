@@ -1,8 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect width="256" height="256" rx="56" fill="#0F1012"/>
-  <g transform="translate(47 29) scale(9)" fill="none" stroke="#C8F031" stroke-width="2.2" stroke-linecap="square">
-    <path d="M2 20V2h14"/>
-    <path d="M2 8h8"/>
-    <path d="M2 14h5"/>
+  <defs>
+    <!-- Night indigo, with the last of the sunset at the bottom. -->
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1A1140"/>
+      <stop offset="0.6" stop-color="#140E2E"/>
+      <stop offset="1" stop-color="#2A0F3E"/>
+    </linearGradient>
+    <!-- The header's mark: gold to pink. -->
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFD25A"/>
+      <stop offset="1" stop-color="#FF3D8B"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#ground)"/>
+  <g transform="translate(51.5 20) scale(9)">
+    <path d="M2 21V3M1 3h15M2 9h8M2 15h5" fill="none" stroke="url(#mark)" stroke-width="2.4" stroke-linecap="round"/>
   </g>
 </svg>
