@@ -1,5 +1,8 @@
-//! The installed larp package: its version, its health (`setup.sh --check`)
-//! and launching it (`run.sh`).
+//! The installed larp package: its version, its health and launching it.
+//!
+//! On Linux that goes through larp's scripts in `linux/` (`setup.sh --check`,
+//! `run.sh`, settings in `linux.env`). On Windows larp has no such scripts:
+//! `bin\launch.ps1` starts the game, which it finds through `game-dir.txt`.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -9,9 +12,38 @@ use anyhow::Context as _;
 
 use crate::version::Version;
 
-/// True for an extracted larp Linux package.
+/// True on Windows: no Proton, larp runs natively through `bin\launch.ps1`.
+pub const WINDOWS: bool = cfg!(windows);
+
+/// The game's executable, in the folder `game-dir.txt` names.
+pub const GAME_EXE: &str = "game_scarlett_master.exe";
+
+/// True for an extracted larp package for this platform: the Linux one has
+/// `linux/run.sh`, the Windows one `bin/launch.ps1`.
 pub fn is_larp_dir(dir: &Path) -> bool {
-    dir.join("bin/larp.exe").is_file() && dir.join("linux/run.sh").is_file()
+    let launcher = if WINDOWS {
+        "bin/launch.ps1"
+    } else {
+        "linux/run.sh"
+    };
+    dir.join("bin/larp.exe").is_file() && dir.join(launcher).is_file()
+}
+
+/// Windows: the game's folder, from the package's `game-dir.txt` (written by
+/// larp's configure.cmd, or by Gantry).
+pub fn game_dir(larp_dir: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(larp_dir.join("game-dir.txt")).ok()?;
+    let line = text.trim_start_matches('\u{feff}').lines().next()?.trim();
+    (!line.is_empty()).then(|| PathBuf::from(line))
+}
+
+/// Windows: names the game's folder in `game-dir.txt`, as configure.cmd does.
+/// UTF-8 with a BOM: Windows PowerShell 5 reads a file without one as ANSI,
+/// which would garble a folder name outside ASCII.
+pub fn set_game_dir(larp_dir: &Path, game_dir: &Path) -> anyhow::Result<()> {
+    let file = larp_dir.join("game-dir.txt");
+    std::fs::write(&file, format!("\u{feff}{}\r\n", game_dir.display()))
+        .with_context(|| format!("writing {}", file.display()))
 }
 
 /// The version on the first line of `BUILD.txt` (`LARP v1.1.11 - ...`).
@@ -39,8 +71,12 @@ pub struct Report {
     pub needs_d3dcompiler: bool,
 }
 
-/// Runs `linux/setup.sh --check` (read-only) and turns its report into rows.
+/// The System card's rows: from `linux/setup.sh --check` (read-only) on Linux,
+/// from the package itself on Windows.
 pub fn system_checks(dir: &Path) -> anyhow::Result<Report> {
+    if WINDOWS {
+        return Ok(windows_checks(dir));
+    }
     let out = shell_command(dir, "setup.sh")
         .arg("--check")
         .stdin(Stdio::null())
@@ -147,9 +183,45 @@ pub fn system_checks(dir: &Path) -> anyhow::Result<Report> {
     })
 }
 
+/// Windows: the game folder, larp's DLSS DLLs and the GPU. Proton, the
+/// prefix and d3dcompiler do not apply (Windows has its own d3dcompiler).
+fn windows_checks(dir: &Path) -> Report {
+    let mut checks = Vec::new();
+    let game = game_dir(dir);
+    let game_ok = game.as_ref().is_some_and(|g| g.join(GAME_EXE).is_file());
+    checks.push(Check {
+        name: "Game folder",
+        value: match &game {
+            Some(_) if game_ok => "found".into(),
+            Some(_) => "no game there".into(),
+            None => "not chosen".into(),
+        },
+        ok: game_ok,
+    });
+    let dlss = dir.join("bin/dlss");
+    let dlls = ["nvngx_dlss.dll", "nvngx_dlssg.dll", "nvngx_dlssd.dll"];
+    let present = dlls.iter().filter(|d| dlss.join(d).is_file()).count();
+    checks.push(Check {
+        name: "DLSS",
+        value: format!("{present} / {} DLLs", dlls.len()),
+        ok: dlss.join(dlls[0]).is_file(),
+    });
+    if let Some(gpu) = nvidia_gpu() {
+        checks.push(Check {
+            name: "GPU",
+            value: gpu,
+            ok: true,
+        });
+    }
+    Report {
+        checks,
+        ..Report::default()
+    }
+}
+
 /// `RTX 5080 · 615.78.08` from nvidia-smi, when there is one.
 fn nvidia_gpu() -> Option<String> {
-    let out = Command::new("nvidia-smi")
+    let out = hidden(Command::new("nvidia-smi"))
         .args(["--query-gpu=name,driver_version", "--format=csv,noheader"])
         .output()
         .ok()?;
@@ -162,20 +234,43 @@ fn nvidia_gpu() -> Option<String> {
     Some(format!("{name} · {}", driver.trim()))
 }
 
-/// Starts `linux/run.sh`. The game comes from `LARP_GAME_EXE` in linux.env,
-/// everything else from larp's own settings (F10 menu). Output goes to `log`.
+/// Starts the game. Linux: `linux/run.sh`, the game from `LARP_GAME_EXE` in
+/// linux.env. Windows: `bin\launch.ps1` (what series-x.cmd runs), the game
+/// from game-dir.txt. Everything else comes from larp's own settings (F10
+/// menu, options.ini). Output goes to `log`.
 pub fn launch(dir: &Path, log: &Path) -> anyhow::Result<Child> {
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let out = File::create(log).with_context(|| format!("creating {}", log.display()))?;
     let err = out.try_clone()?;
-    shell_command(dir, "run.sh")
-        .stdin(Stdio::null())
+    let (mut cmd, what) = if WINDOWS {
+        let mut cmd = hidden(Command::new("powershell"));
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(dir.join("bin").join("launch.ps1"))
+            .current_dir(dir);
+        (cmd, "launch.ps1")
+    } else {
+        (shell_command(dir, "run.sh"), "run.sh")
+    };
+    cmd.stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
         .spawn()
-        .context("starting run.sh")
+        .with_context(|| format!("starting {what}"))
+}
+
+/// Windows: no console window for a console program started from Gantry
+/// (a GUI app, so each one would open its own).
+#[cfg_attr(not(windows), allow(unused_mut))]
+pub fn hidden(mut cmd: Command) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
 }
 
 /// `bash linux/<script>` from the linux folder, so a lost executable bit
@@ -193,6 +288,22 @@ fn shell_command(dir: &Path, script: &str) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_dir_round_trips_with_a_bom() {
+        let dir = std::env::temp_dir().join(format!("gantry-game-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(game_dir(&dir), None);
+        let game = Path::new("D:/Games/GTA VI ü");
+        set_game_dir(&dir, game).unwrap();
+        let raw = std::fs::read(dir.join("game-dir.txt")).unwrap();
+        assert!(raw.starts_with(b"\xEF\xBB\xBF"));
+        assert_eq!(game_dir(&dir).as_deref(), Some(game));
+        // As configure.ps1 writes it (PowerShell 7: no BOM, CRLF).
+        std::fs::write(dir.join("game-dir.txt"), "E:\\GTA6\r\n").unwrap();
+        assert_eq!(game_dir(&dir), Some(PathBuf::from("E:\\GTA6")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// `GANTRY_TEST_LARP_DIR=/path/to/Larp cargo test -- --ignored`
     #[test]

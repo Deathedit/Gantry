@@ -1,6 +1,7 @@
 # Gantry
 
-A launcher and updater for [larp](https://github.com/gamingwithhomie/larp) on Linux / Proton, in Rust with egui.
+A launcher and updater for [larp](https://github.com/gamingwithhomie/larp) on Linux / Proton and Windows, in Rust
+with egui.
 
 - **Updates**: checks larp's GitHub releases on startup (and every 6 hours while open), downloads the
   Linux/Proton `UPDATE` zip, verifies `bin/larp.exe` against the SHA-256 in the package's `BUILD.txt`,
@@ -11,6 +12,22 @@ A launcher and updater for [larp](https://github.com/gamingwithhomie/larp) on Li
   `~/.config/larp/linux.env`, which Gantry edits in place (game path, Proton), so launching from a terminal
   behaves the same.
 - **System**: the report of `linux/setup.sh --check`, plus the d3dcompiler build and the GPU.
+
+## Windows
+
+The same app, built for Windows (see [CI](#ci)), works with larp's `windows-nvidia` packages:
+
+- **Updates and fresh installs** as above, with the `windows-nvidia` `UPDATE` / `FULL` zips. A fresh install goes to
+  `%LOCALAPPDATA%\gantry\data\larp`.
+- **Play** runs `bin\launch.ps1`, as `series-x.cmd` does. The game comes from `game-dir.txt` in the Larp folder
+  (what larp's `configure.cmd` writes), which Gantry's Game card sets; frame-rate cap and stream budget stay in
+  larp's `options.ini`.
+- **System** shows the game folder, larp's DLSS DLLs and the GPU. No Proton, prefix or d3dcompiler: Windows has
+  its own.
+
+Gantry's own settings are in `%APPDATA%\gantry\config\config.toml`, its cache (last run's log, backup) in
+`%LOCALAPPDATA%\gantry\cache`. The exe is not signed, so the first start shows SmartScreen's "Windows protected
+your PC": **More info → Run anyway**.
 
 ## d3dcompiler_47.dll
 
@@ -26,6 +43,8 @@ itself under `nix develop` on NixOS although the zips have no `flake.nix`. After
 scripts executable and makes that fallback check for a `flake.nix` first.
 
 ## Files
+
+Linux paths:
 
 | Path | What |
 | --- | --- |
@@ -52,6 +71,23 @@ Install into your profile (adds `gantry`, a desktop entry and its icon), and upd
 ```sh
 nix profile add git+file://$PWD
 nix profile upgrade Gantry
+```
+
+Cross-build the Windows exe from Linux (Rust's `x86_64-pc-windows-gnu` target and a MinGW toolchain), e.g. to
+run it under Wine; `build.rs` embeds the icon with MinGW's `windres`:
+
+```sh
+cargo build --release --target x86_64-pc-windows-gnu
+```
+
+## CI
+
+`.github/workflows/windows.yml` runs on Windows for every push and pull request: clippy (warnings are errors),
+the tests and a release build, uploaded as the run's `gantry-windows-x64` artifact. Pushing a `v*` tag also
+attaches `gantry-windows-x64.exe` to a GitHub release of that tag:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
 ```
 
 Opt-in tests against real data:

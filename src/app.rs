@@ -13,7 +13,7 @@ use egui::{
 use crate::config::{Config, Paths};
 use crate::envfile::EnvFile;
 use crate::icons::{self, Icon};
-use crate::larp::{self, Report};
+use crate::larp::{self, Report, WINDOWS};
 use crate::proton::{self, Proton};
 use crate::release::{self, Release};
 use crate::setup;
@@ -94,8 +94,10 @@ pub struct GantryApp {
     fresh_install: bool,
     checks_error: Option<String>,
 
-    /// Values from larp's linux.env.
+    /// The game: `LARP_GAME_EXE` in linux.env, or on Windows the exe in the
+    /// folder game-dir.txt names.
     game_exe: Option<String>,
+    /// `PROTONPATH` in linux.env (Linux only).
     proton_path: Option<String>,
     protons: Vec<Proton>,
 
@@ -335,7 +337,15 @@ impl GantryApp {
         }
     }
 
+    /// Re-reads larp's own settings: linux.env, or game-dir.txt on Windows.
     fn reload_env(&mut self) {
+        if WINDOWS {
+            self.game_exe = self
+                .larp_dir()
+                .and_then(|d| larp::game_dir(&d))
+                .map(|g| g.join(larp::GAME_EXE).display().to_string());
+            return;
+        }
         let env = match EnvFile::load(&self.paths.larp_env) {
             Ok(env) => env,
             Err(e) => {
@@ -363,6 +373,20 @@ impl GantryApp {
         self.reload_env();
     }
 
+    /// Windows: game-dir.txt in the Larp folder gets the chosen exe's folder.
+    fn set_game_dir(&mut self, exe: &Path) {
+        let Some(dir) = self.larp_dir() else {
+            self.notice = Some("Choose or install the Larp folder before the game.".into());
+            return;
+        };
+        let game = exe.parent().unwrap_or(exe);
+        if let Err(e) = larp::set_game_dir(&dir, game) {
+            self.notice = Some(format!("{e:#}"));
+        }
+        self.reload_env();
+        self.refresh_checks();
+    }
+
     fn drain(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
@@ -384,12 +408,14 @@ impl GantryApp {
                         Ok(v) => {
                             self.just_updated = Some(v);
                             self.update = UpdateState::Idle;
-                            if std::mem::take(&mut self.fresh_install) {
+                            // Windows needs no setup: no prefix, its own d3dcompiler.
+                            if std::mem::take(&mut self.fresh_install) && !WINDOWS {
                                 self.run_setup(true);
                             }
                         }
                         Err(e) => self.update = UpdateState::Failed(e),
                     }
+                    self.reload_env();
                     self.refresh_checks();
                 }
                 Msg::SetupStage(stage) => self.setup = SetupState::Running(stage),
@@ -418,11 +444,13 @@ impl GantryApp {
                             self.save_config();
                             self.installed =
                                 self.larp_dir().and_then(|d| larp::installed_version(&d));
+                            self.reload_env();
                             self.refresh_checks();
                         }
                         (Pick::InstallParent, Some(parent)) => {
                             self.start_install(parent.join("Larp"));
                         }
+                        (Pick::GameExe, Some(exe)) if WINDOWS => self.set_game_dir(&exe),
                         (Pick::GameExe, Some(exe)) => {
                             self.set_env(KEY_GAME, Some(&exe.to_string_lossy()));
                         }
@@ -476,7 +504,9 @@ impl GantryApp {
                 {
                     self.view = match self.view {
                         View::Home => {
-                            self.protons = proton::installed(&self.paths.home);
+                            if !WINDOWS {
+                                self.protons = proton::installed(&self.paths.home);
+                            }
                             self.reload_env();
                             View::Settings
                         }
@@ -623,9 +653,11 @@ impl GantryApp {
                     .color(TEXT),
             );
             ui.label(
-                RichText::new(
-                    "Gantry downloads the latest Linux / Proton release from GitHub, checks it against its SHA-256, and sets up the Proton prefix, DLSS and d3dcompiler for you.",
-                )
+                RichText::new(if WINDOWS {
+                    "Gantry downloads the latest Windows release from GitHub and checks it against its SHA-256. Then choose the game, and play."
+                } else {
+                    "Gantry downloads the latest Linux / Proton release from GitHub, checks it against its SHA-256, and sets up the Proton prefix, DLSS and d3dcompiler for you."
+                })
                 .color(MUTED),
             );
             if let Some(d) = &self.config.larp_dir {
@@ -839,7 +871,11 @@ impl GantryApp {
                         ui.spinner();
                     } else {
                         refresh = icons::icon_button(ui, Icon::Refresh, 28.0, false)
-                            .on_hover_text("Run setup.sh --check again")
+                            .on_hover_text(if WINDOWS {
+                                "Check again"
+                            } else {
+                                "Run setup.sh --check again"
+                            })
                             .clicked();
                     }
                 });
@@ -923,6 +959,9 @@ impl GantryApp {
     /// Setup progress, its outcome, and the button that fixes what the
     /// System card reports (a missing prefix / DLSS, an unusable d3dcompiler).
     fn setup_status(&mut self, ui: &mut Ui) {
+        if WINDOWS {
+            return;
+        }
         let needs_setup = self
             .report
             .checks
@@ -1010,19 +1049,71 @@ impl GantryApp {
         section(ui, "Game", |ui| {
             let text = self.game_exe.clone().unwrap_or_else(|| "Not chosen".into());
             ui.label(RichText::new(text).monospace().color(BODY));
-            ui.label(
-                RichText::new(format!(
-                    "Saved as {KEY_GAME} in {}",
-                    self.paths.larp_env.display()
-                ))
-                .size(12.0)
-                .color(MUTED),
-            );
+            let saved = if WINDOWS {
+                "Saved as the game's folder in game-dir.txt, in the Larp folder".to_owned()
+            } else {
+                format!("Saved as {KEY_GAME} in {}", self.paths.larp_env.display())
+            };
+            ui.label(RichText::new(saved).size(12.0).color(MUTED));
             if ui.button("Change…").clicked() {
                 action = Some(Box::new(|app: &mut Self| app.pick(Pick::GameExe)));
             }
         });
 
+        if !WINDOWS {
+            self.proton_section(ui, &mut action);
+        }
+
+        section(ui, "Updates", |ui| {
+            if ui
+                .checkbox(
+                    &mut self.config.check_on_startup,
+                    "Check for updates on startup and every 6 hours",
+                )
+                .changed()
+            {
+                action = Some(Box::new(|app: &mut Self| app.save_config()));
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Source:").color(MUTED));
+                ui.hyperlink_to("gamingwithhomie/larp releases", release::RELEASES_PAGE);
+            });
+            ui.label(
+                RichText::new(format!(
+                    "Before an update, the files it replaces are saved to {}",
+                    self.paths.backup_dir().display()
+                ))
+                .size(12.0)
+                .color(MUTED),
+            );
+        });
+
+        section(ui, "Files", |ui| {
+            ui.horizontal(|ui| {
+                if WINDOWS {
+                    if let Some(dir) = self.larp_dir()
+                        && ui
+                            .button("Open options.ini")
+                            .on_hover_text("larp's frame-rate cap and stream budget")
+                            .clicked()
+                    {
+                        open(&dir.join("options.ini"));
+                    }
+                } else if ui.button("Open linux.env").clicked() {
+                    open(&self.paths.larp_env);
+                }
+                if ui.button("Open last run log").clicked() {
+                    open(&self.paths.run_log());
+                }
+            });
+        });
+
+        if let Some(action) = action {
+            action(self);
+        }
+    }
+
+    fn proton_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
         section(ui, "Proton", |ui| {
             let current = self.proton_path.clone();
             let selected = current
@@ -1055,51 +1146,12 @@ impl GantryApp {
                     .color(MUTED),
             );
             if let Some(choice) = choice {
-                action = Some(Box::new(move |app: &mut Self| {
+                *action = Some(Box::new(move |app: &mut Self| {
                     app.set_env(KEY_PROTON, choice.as_deref());
                     app.refresh_checks();
                 }));
             }
         });
-
-        section(ui, "Updates", |ui| {
-            if ui
-                .checkbox(
-                    &mut self.config.check_on_startup,
-                    "Check for updates on startup and every 6 hours",
-                )
-                .changed()
-            {
-                action = Some(Box::new(|app: &mut Self| app.save_config()));
-            }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Source:").color(MUTED));
-                ui.hyperlink_to("gamingwithhomie/larp releases", release::RELEASES_PAGE);
-            });
-            ui.label(
-                RichText::new(format!(
-                    "Before an update, the files it replaces are saved to {}",
-                    self.paths.backup_dir().display()
-                ))
-                .size(12.0)
-                .color(MUTED),
-            );
-        });
-
-        section(ui, "Files", |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Open linux.env").clicked() {
-                    open(&self.paths.larp_env);
-                }
-                if ui.button("Open last run log").clicked() {
-                    open(&self.paths.run_log());
-                }
-            });
-        });
-
-        if let Some(action) = action {
-            action(self);
-        }
     }
 }
 
@@ -1329,7 +1381,8 @@ fn ago(t: Instant) -> String {
 
 /// Opens a file or folder with the desktop's default app.
 fn open(path: &Path) {
-    let _ = Command::new("xdg-open")
+    let program = if WINDOWS { "explorer" } else { "xdg-open" };
+    let _ = Command::new(program)
         .arg(path)
         .env_remove("LD_LIBRARY_PATH")
         .spawn();

@@ -1,0 +1,74 @@
+# Builds gantry.exe on Windows for every push and pull request: clippy, tests,
+# a release build, uploaded as the run's artifact. A pushed `v*` tag also
+# attaches the exe to a GitHub release of that tag.
+name: Windows
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked --release
+
+      - name: Name the exe
+        shell: bash
+        run: cp target/release/gantry.exe gantry-windows-x64.exe
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: gantry-windows-x64
+          path: gantry-windows-x64.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: gantry-windows-x64
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" gantry-windows-x64.exe --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" gantry-windows-x64.exe --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

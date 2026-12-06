@@ -1,8 +1,10 @@
-//! Gantry's own settings (`~/.config/gantry/config.toml`).
+//! Gantry's own settings (`~/.config/gantry/config.toml`,
+//! `%APPDATA%\gantry\config\config.toml` on Windows).
 //!
-//! Only what run.sh does not know about lives here. The game path, Proton and
-//! graphics defaults stay in larp's `linux.env` (see [`crate::envfile`]), so
-//! launching from Gantry and from a terminal behave the same.
+//! Only what larp's own scripts do not know about lives here. The game path,
+//! Proton and graphics defaults stay in larp's files (`linux.env` on Linux,
+//! see [`crate::envfile`]; `game-dir.txt` and `options.ini` on Windows), so
+//! launching from Gantry and from larp's scripts behave the same.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// The extracted `Larp` folder (holds `bin/larp.exe` and `linux/run.sh`).
+    /// The extracted `Larp` folder (holds `bin/larp.exe`).
     pub larp_dir: Option<PathBuf>,
     pub check_on_startup: bool,
 }
@@ -55,9 +57,10 @@ pub struct Paths {
     pub config_file: PathBuf,
     /// Downloads, staging, the last update's backup and the last run's log.
     pub cache_dir: PathBuf,
-    /// `~/.local/share/gantry`: holds a larp that Gantry installed.
+    /// `~/.local/share/gantry` (`%LOCALAPPDATA%\gantry\data` on Windows):
+    /// holds a larp that Gantry installed.
     pub data_dir: PathBuf,
-    /// larp's own settings file, read by run.sh.
+    /// larp's own settings file, read by run.sh (Linux only).
     pub larp_env: PathBuf,
 }
 
@@ -73,7 +76,8 @@ impl Paths {
             home: base.home_dir().to_path_buf(),
             config_file: dirs.config_dir().join("config.toml"),
             cache_dir: dirs.cache_dir().to_path_buf(),
-            data_dir: dirs.data_dir().to_path_buf(),
+            // Local, not roaming, on Windows: the package is large.
+            data_dir: dirs.data_local_dir().to_path_buf(),
             larp_env,
         })
     }

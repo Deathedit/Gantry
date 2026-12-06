@@ -1,6 +1,6 @@
 [package]
 name = "gantry"
-description = "Gantry: a launcher and updater for larp on Linux / Proton."
+description = "Gantry: a launcher and updater for larp on Linux / Proton and Windows."
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
@@ -22,6 +22,10 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 png = { version = "0.18", optional = true }
 # Only deflate: the release zips use it, and the other codecs pull in C builds.
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+# The Windows icon and version info in gantry.exe (build.rs); unused elsewhere.
+winresource = { version = "0.1", default-features = false }
 
 [features]
 # GANTRY_SCREENSHOT=/path/out.png: save a screenshot of the window a few

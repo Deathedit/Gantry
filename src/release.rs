@@ -47,8 +47,16 @@ pub fn user_agent() -> String {
     format!("gantry/{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// The newest stable release with a Linux/Proton package. Test branches
-/// (`v1.1.8-amd`), drafts and pre-releases are skipped.
+/// The package for this platform: `larp-v1.1.11-<PACKAGE>-UPDATE.zip`.
+pub const PACKAGE: &str = if cfg!(windows) {
+    "windows-nvidia"
+} else {
+    "linux-proton"
+};
+
+/// The newest stable release with a package for this platform (Linux/Proton
+/// or Windows/NVIDIA). Test branches (`v1.1.8-amd`), drafts and pre-releases
+/// are skipped.
 pub fn fetch_latest() -> anyhow::Result<Release> {
     let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
     let mut resp = ureq::get(&url)
@@ -75,8 +83,8 @@ pub fn fetch_latest() -> anyhow::Result<Release> {
                         url: a.browser_download_url.clone(),
                     })
             };
-            let update_zip = find("-linux-proton-UPDATE.zip");
-            let full_zip = find("-linux-proton-FULL.zip");
+            let update_zip = find(&format!("-{PACKAGE}-UPDATE.zip"));
+            let full_zip = find(&format!("-{PACKAGE}-FULL.zip"));
             if update_zip.is_none() && full_zip.is_none() {
                 return None;
             }
@@ -89,7 +97,7 @@ pub fn fetch_latest() -> anyhow::Result<Release> {
             })
         })
         .max_by_key(|r| r.version)
-        .context("no stable Linux/Proton release found")
+        .with_context(|| format!("no stable release has a {PACKAGE} package"))
 }
 
 #[cfg(test)]
@@ -99,7 +107,7 @@ mod tests {
     /// `cargo test -- --ignored`: asks the real GitHub API.
     #[test]
     #[ignore = "network"]
-    fn fetches_latest_linux_release() {
+    fn fetches_latest_release() {
         #[allow(deprecated)] // ring: no post-quantum key exchange, which GitHub does not need.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let r = fetch_latest().unwrap();

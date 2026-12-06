@@ -1,4 +1,7 @@
-//! Gantry: a launcher and updater for larp on Linux / Proton.
+//! Gantry: a launcher and updater for larp on Linux / Proton and Windows.
+
+// A GUI app on Windows: no console window behind it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
 mod config;
@@ -41,7 +44,7 @@ fn main() -> eframe::Result {
     )
 }
 
-/// The window icon (X11; on Wayland the desktop entry's icon is used).
+/// The window icon (X11 and Windows; on Wayland the desktop entry's icon is used).
 fn icon() -> std::sync::Arc<egui::IconData> {
     let png = include_bytes!("../assets/icon/gantry-256.png");
     std::sync::Arc::new(eframe::icon_data::from_png_bytes(png).unwrap_or_default())

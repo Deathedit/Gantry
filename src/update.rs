@@ -1,9 +1,10 @@
 //! Installs a release into the Larp folder:
 //! download → extract to staging → verify larp.exe against BUILD.txt →
-//! back up the files it replaces → copy over → Linux fix-ups.
+//! back up the files it replaces → copy over → Linux fix-ups (Linux only).
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -120,6 +121,7 @@ fn extract(zip_path: &Path, dest: &Path) -> anyhow::Result<()> {
         }
         let mut file = File::create(&out)?;
         io::copy(&mut entry, &mut file)?;
+        #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o755))?;
         }
@@ -198,8 +200,13 @@ fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
 /// Scripts executable; and common.sh only re-runs itself under
 /// `nix develop` when the folder has a flake.nix (release zips do not, so on
 /// NixOS that fallback fails with "flake.nix does not exist").
+/// The Windows package has no `linux` folder: nothing to do.
 fn linux_fixups(larp_dir: &Path) -> anyhow::Result<()> {
     let linux = larp_dir.join("linux");
+    if !linux.is_dir() {
+        return Ok(());
+    }
+    #[cfg(unix)]
     for entry in fs::read_dir(&linux)?.flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|e| e == "sh") {
