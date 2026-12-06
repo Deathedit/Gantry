@@ -4,8 +4,9 @@ A launcher and updater for [larp](https://github.com/gamingwithhomie/larp) on Li
 with egui.
 
 - **Updates**: checks larp's GitHub releases on startup (and every 6 hours while open), downloads the
-  Linux/Proton `UPDATE` zip, verifies `bin/larp.exe` against the SHA-256 in the package's `BUILD.txt`,
-  backs up the files it replaces to `~/.cache/gantry/backup`, and extracts over the Larp folder.
+  Linux/Proton `UPDATE` zip (`linux`; `linux-proton` before v1.2.0), verifies `bin/larp.exe` against the
+  SHA-256 in the package's `BUILD.txt`, backs up the files it replaces to `~/.cache/gantry/backup`, and
+  extracts over the Larp folder.
 - **Fresh installs**: without larp, installs the latest `FULL` package (default `~/.local/share/gantry/larp`),
   runs `linux/setup.sh` (Proton prefix, DLSS) and fixes `d3dcompiler_47.dll` (below).
 - **Play**: runs `linux/run.sh`. The game, Proton and graphics defaults come from larp's own
@@ -15,9 +16,10 @@ with egui.
 
 ## Windows
 
-The same app, built for Windows (see [CI](#ci)), works with larp's `windows-nvidia` packages:
+The same app, built for Windows (see [CI](#ci)), works with larp's NVIDIA packages (`windows`;
+`windows-nvidia` before v1.2.0):
 
-- **Updates and fresh installs** as above, with the `windows-nvidia` `UPDATE` / `FULL` zips. A fresh install goes to
+- **Updates and fresh installs** as above, with the `windows` `UPDATE` / `FULL` zips. A fresh install goes to
   `%LOCALAPPDATA%\gantry\data\larp`.
 - **Play** runs `bin\launch.ps1`, as `series-x.cmd` does. The game comes from `game-dir.txt` in the Larp folder
   (what larp's `configure.cmd` writes), which Gantry's Game card sets; frame-rate cap and stream budget stay in

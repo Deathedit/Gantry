@@ -47,11 +47,14 @@ pub fn user_agent() -> String {
     format!("gantry/{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// The package for this platform: `larp-v1.1.11-<PACKAGE>-UPDATE.zip`.
-pub const PACKAGE: &str = if cfg!(windows) {
-    "windows-nvidia"
+/// The package names for this platform, as in `larp-v1.2.0-<package>-UPDATE.zip`:
+/// v1.2.0 renamed `windows-nvidia` to `windows` and `linux-proton` to `linux`.
+/// A release is searched for each name in turn. `windows-amd` is a different
+/// build and never matches `-windows-UPDATE.zip`.
+pub const PACKAGES: &[&str] = if cfg!(windows) {
+    &["windows", "windows-nvidia"]
 } else {
-    "linux-proton"
+    &["linux", "linux-proton"]
 };
 
 /// The newest stable release with a package for this platform (Linux/Proton
@@ -73,18 +76,21 @@ pub fn fetch_latest() -> anyhow::Result<Release> {
         .filter(|r| !r.draft && !r.prerelease)
         .filter_map(|r| {
             let version = Version::parse_tag(&r.tag_name)?;
-            let find = |suffix: &str| {
-                r.assets
-                    .iter()
-                    .find(|a| a.name.ends_with(suffix))
-                    .map(|a| Asset {
-                        name: a.name.clone(),
-                        size: a.size,
-                        url: a.browser_download_url.clone(),
-                    })
+            let find = |kind: &str| {
+                PACKAGES.iter().find_map(|package| {
+                    let suffix = format!("-{package}-{kind}.zip");
+                    r.assets
+                        .iter()
+                        .find(|a| a.name.ends_with(&suffix))
+                        .map(|a| Asset {
+                            name: a.name.clone(),
+                            size: a.size,
+                            url: a.browser_download_url.clone(),
+                        })
+                })
             };
-            let update_zip = find(&format!("-{PACKAGE}-UPDATE.zip"));
-            let full_zip = find(&format!("-{PACKAGE}-FULL.zip"));
+            let update_zip = find("UPDATE");
+            let full_zip = find("FULL");
             if update_zip.is_none() && full_zip.is_none() {
                 return None;
             }
@@ -97,7 +103,7 @@ pub fn fetch_latest() -> anyhow::Result<Release> {
             })
         })
         .max_by_key(|r| r.version)
-        .with_context(|| format!("no stable release has a {PACKAGE} package"))
+        .with_context(|| format!("no stable release has a {} package", PACKAGES[0]))
 }
 
 #[cfg(test)]
