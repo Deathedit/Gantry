@@ -68,11 +68,23 @@
               genericName = "Game Launcher";
               comment = "Launch and update larp";
               exec = "gantry";
-              icon = "applications-games";
+              icon = "gantry";
+              # The Wayland app_id / X11 class (main.rs), so docks match the window.
               startupWMClass = "gantry";
               categories = [ "Game" ];
+              keywords = [
+                "larp"
+                "proton"
+                "xbox"
+                "launcher"
+              ];
             })
           ];
+
+          postInstall = ''
+            install -Dm644 assets/icon/gantry.svg $out/share/icons/hicolor/scalable/apps/gantry.svg
+            install -Dm644 assets/icon/gantry-256.png $out/share/icons/hicolor/256x256/apps/gantry.png
+          '';
 
           # After the fixup phase, whose --shrink-rpath would drop them as unused.
           postFixup = ''

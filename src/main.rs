@@ -29,7 +29,8 @@ fn main() -> eframe::Result {
             .with_title("Gantry")
             .with_app_id("gantry")
             .with_inner_size([1180.0, 760.0])
-            .with_min_inner_size([920.0, 620.0]),
+            .with_min_inner_size([920.0, 620.0])
+            .with_icon(icon()),
         ..Default::default()
     };
 
@@ -38,4 +39,10 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(app::GantryApp::new(cc, paths)))),
     )
+}
+
+/// The window icon (X11; on Wayland the desktop entry's icon is used).
+fn icon() -> std::sync::Arc<egui::IconData> {
+    let png = include_bytes!("../assets/icon/gantry-256.png");
+    std::sync::Arc::new(eframe::icon_data::from_png_bytes(png).unwrap_or_default())
 }
