@@ -21,9 +21,12 @@ impl Version {
         Some(Self(major, minor, patch))
     }
 
-    /// The first whitespace-separated word of `text` that is a version.
+    /// The first whitespace-separated word of `text` that is a version. For
+    /// BUILD.txt, so a test build's suffix is dropped: `v1.1.12-amd.2` is v1.1.12.
     pub fn find_in(text: &str) -> Option<Self> {
-        text.split_whitespace().find_map(Self::parse_tag)
+        text.split_whitespace().find_map(|word| {
+            Self::parse_tag(word).or_else(|| Self::parse_tag(word.split_once('-')?.0))
+        })
     }
 }
 
@@ -49,6 +52,8 @@ mod tests {
     fn finds_version_in_build_txt() {
         let line = "LARP v1.1.11 - Linux / SteamOS / Proton [Stable]";
         assert_eq!(Version::find_in(line), Some(Version(1, 1, 11)));
+        let amd = "LARP v1.1.12-amd.2 - Windows (AMD Radeon) [Pre-release Test]";
+        assert_eq!(Version::find_in(amd), Some(Version(1, 1, 12)));
     }
 
     #[test]

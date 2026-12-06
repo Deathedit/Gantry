@@ -16,15 +16,21 @@ with egui.
 
 ## Windows
 
-The same app, built for Windows (see [CI](#ci)), works with larp's NVIDIA packages (`windows`;
-`windows-nvidia` before v1.2.0):
+The same app, built for Windows (see [CI](#ci)), works with larp's Windows packages:
 
-- **Updates and fresh installs** as above, with the `windows` `UPDATE` / `FULL` zips. A fresh install goes to
+- **Build**: larp has an NVIDIA build (`windows`; `windows-nvidia` before v1.2.0) and, from v1.2.0, an AMD
+  Radeon one for RX 6000 and newer (`windows-amd`). Gantry asks Windows for the display adapters and takes the
+  NVIDIA build when there is an NVIDIA GPU (a laptop's Ryzen iGPU beside it does not count), else the AMD build
+  when there is an AMD one, else the NVIDIA build. Settings → Build overrides it. When the installed build
+  (from `BUILD.txt`) is not the one wanted, the update card offers to switch: the other build's `UPDATE` zip,
+  with `bin\shader-replace` emptied into the backup first, since the two builds differ only in `larp.exe` and
+  those shaders.
+- **Updates and fresh installs** as above, with that build's `UPDATE` / `FULL` zips. A fresh install goes to
   `%LOCALAPPDATA%\gantry\data\larp`.
 - **Play** runs `bin\launch.ps1`, as `series-x.cmd` does. The game comes from `game-dir.txt` in the Larp folder
   (what larp's `configure.cmd` writes), which Gantry's Game card sets; frame-rate cap and stream budget stay in
   larp's `options.ini`.
-- **System** shows the game folder, larp's DLSS DLLs and the GPU. No Proton, prefix or d3dcompiler: Windows has
+- **System** shows the game folder, the build, its DLSS DLLs (FSR for the AMD build) and the GPU. No Proton, prefix or d3dcompiler: Windows has
   its own.
 
 Gantry's own settings are in `%APPDATA%\gantry\config\config.toml`, its cache (last run's log, backup) in

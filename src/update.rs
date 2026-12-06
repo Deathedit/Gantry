@@ -11,12 +11,18 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, bail};
 use sha2::{Digest, Sha256};
 
+use crate::build::Build;
 use crate::larp;
 use crate::release::{Asset, Release};
 use crate::version::Version;
 
 /// User files a FULL package also ships: never overwrite the user's copy.
 const KEEP_IF_PRESENT: [&str; 2] = ["options.ini", "controls.ini"];
+
+/// Emptied (into the backup) before a different build is installed over the
+/// folder: the AMD build has replacement shaders the NVIDIA one lacks, and
+/// they must not stay behind. Every package carries the whole folder.
+const BUILD_SPECIFIC: [&str; 1] = ["bin/shader-replace"];
 
 pub struct Dirs<'a> {
     pub larp_dir: &'a Path,
@@ -57,7 +63,9 @@ pub fn install(
     verify(&root)?;
 
     progress(&format!("Installing into {}", dirs.larp_dir.display()), 0.9);
-    copy_over(&root, dirs.larp_dir, dirs.backup_dir)?;
+    let switching = Build::installed(dirs.larp_dir).is_some_and(|b| b != release.build);
+    let clear: &[&str] = if switching { &BUILD_SPECIFIC } else { &[] };
+    copy_over(&root, dirs.larp_dir, dirs.backup_dir, clear)?;
     linux_fixups(dirs.larp_dir)?;
 
     progress("Cleaning up", 0.98);
@@ -157,12 +165,29 @@ fn verify(root: &Path) -> anyhow::Result<()> {
 }
 
 /// Copies every file of `src` into `dest`. Files it replaces are saved under
-/// `backup` first (the previous backup is dropped).
-fn copy_over(src: &Path, dest: &Path, backup: &Path) -> anyhow::Result<()> {
+/// `backup` first (the previous backup is dropped). The folders in `clear`
+/// that `src` also has are moved into `backup` first, so only `src`'s files
+/// are in them afterwards.
+fn copy_over(src: &Path, dest: &Path, backup: &Path, clear: &[&str]) -> anyhow::Result<()> {
     let mut files = Vec::new();
     walk(src, src, &mut files)?;
     if backup.exists() {
         fs::remove_dir_all(backup)?;
+    }
+    for dir in clear {
+        let old = dest.join(dir);
+        if !old.is_dir() || !src.join(dir).is_dir() {
+            continue;
+        }
+        let mut old_files = Vec::new();
+        walk(&old, &old, &mut old_files)?;
+        for rel in old_files {
+            let saved = backup.join(dir).join(&rel);
+            fs::create_dir_all(saved.parent().unwrap_or(backup))?;
+            fs::copy(old.join(&rel), &saved)
+                .with_context(|| format!("backing up {}", old.join(&rel).display()))?;
+        }
+        fs::remove_dir_all(&old).with_context(|| format!("emptying {}", old.display()))?;
     }
     for rel in files {
         let target = dest.join(&rel);
@@ -248,6 +273,34 @@ mod tests {
         assert!(patched.contains("flake.nix\" ]] || ! command -v nix"));
         assert_eq!(patch_nix_reexec(&patched), None);
     }
+
+    #[test]
+    fn switching_builds_replaces_the_shader_folder() {
+        let tmp = std::env::temp_dir().join(format!("gantry-test-{}", std::process::id()));
+        let (src, dest, backup) = (tmp.join("src"), tmp.join("dest"), tmp.join("backup"));
+        let write = |path: PathBuf, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(dest.join("bin/shader-replace/amd-only.dxil"), "amd");
+        write(dest.join("bin/shader-replace/shared.dxil"), "amd");
+        write(dest.join("bin/larp.exe"), "amd");
+        write(dest.join("options.ini"), "mine");
+        write(src.join("bin/shader-replace/shared.dxil"), "nvidia");
+        write(src.join("bin/larp.exe"), "nvidia");
+        write(src.join("options.ini"), "theirs");
+
+        copy_over(&src, &dest, &backup, &BUILD_SPECIFIC).unwrap();
+        let read = |p: PathBuf| fs::read_to_string(p).unwrap();
+        assert!(!dest.join("bin/shader-replace/amd-only.dxil").exists());
+        assert_eq!(read(dest.join("bin/shader-replace/shared.dxil")), "nvidia");
+        assert_eq!(read(dest.join("bin/larp.exe")), "nvidia");
+        assert_eq!(read(dest.join("options.ini")), "mine");
+        assert_eq!(read(backup.join("bin/shader-replace/amd-only.dxil")), "amd");
+        assert_eq!(read(backup.join("bin/shader-replace/shared.dxil")), "amd");
+        assert_eq!(read(backup.join("bin/larp.exe")), "amd");
+        fs::remove_dir_all(&tmp).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -266,7 +319,7 @@ mod live_tests {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = PathBuf::from(dir);
         let cache = dir.with_extension("cache");
-        let release = crate::release::fetch_latest().unwrap();
+        let release = crate::release::fetch_latest(crate::build::wanted(None)).unwrap();
         let dirs = Dirs {
             larp_dir: &dir,
             cache_dir: &cache,

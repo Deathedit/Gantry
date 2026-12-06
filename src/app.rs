@@ -10,6 +10,7 @@ use egui::{
     ScrollArea, Sense, Stroke, Ui, pos2, vec2,
 };
 
+use crate::build::{self, Build};
 use crate::config::{Config, Paths};
 use crate::envfile::EnvFile;
 use crate::icons::{self, Icon};
@@ -80,8 +81,12 @@ pub struct GantryApp {
     rx: Receiver<Msg>,
 
     installed: Option<Version>,
+    /// The build in the Larp folder (Windows: NVIDIA or AMD).
+    installed_build: Option<Build>,
     latest: Option<Release>,
     checking: bool,
+    /// The build setting changed during a check: check again after it.
+    check_again: bool,
     check_error: Option<String>,
     last_checked: Option<Instant>,
     update: UpdateState,
@@ -123,8 +128,10 @@ impl GantryApp {
             tx,
             rx,
             installed: None,
+            installed_build: None,
             latest: None,
             checking: false,
+            check_again: false,
             check_error: None,
             last_checked: None,
             update: UpdateState::Idle,
@@ -150,7 +157,7 @@ impl GantryApp {
             app.view = View::Settings;
         }
         app.reload_env();
-        app.installed = app.larp_dir().and_then(|d| larp::installed_version(&d));
+        app.reload_installed();
         app.refresh_checks();
         // Without larp, the release is needed to offer an install.
         if app.config.check_on_startup || app.larp_dir().is_none() {
@@ -169,13 +176,27 @@ impl GantryApp {
             .filter(|d| larp::is_larp_dir(d))
     }
 
+    fn reload_installed(&mut self) {
+        let dir = self.larp_dir();
+        self.installed = dir.as_deref().and_then(larp::installed_version);
+        self.installed_build = dir.as_deref().and_then(Build::installed);
+    }
+
+    /// Windows: the release is for the other build than the one installed
+    /// (the GPU or the setting calls for it).
+    fn switching_build(&self, release: &Release) -> bool {
+        WINDOWS
+            && self.installed.is_some()
+            && self.installed_build.is_some_and(|b| b != release.build)
+    }
+
     fn update_running(&self) -> bool {
         matches!(self.update, UpdateState::Running { .. })
     }
 
     fn update_available(&self) -> bool {
         match (&self.latest, self.installed) {
-            (Some(r), Some(v)) => r.version > v,
+            (Some(r), Some(v)) => r.version > v || self.switching_build(r),
             // A chosen but empty folder: offer a fresh install.
             (Some(r), None) => self.config.larp_dir.is_some() && r.full_zip.is_some(),
             _ => false,
@@ -196,7 +217,24 @@ impl GantryApp {
             return;
         }
         self.checking = true;
-        self.spawn(|| Msg::Latest(release::fetch_latest().map_err(|e| format!("{e:#}"))));
+        let choice = self.config.windows_build;
+        self.spawn(move || {
+            // Windows: asks for the GPUs the first time.
+            let build = build::wanted(choice);
+            Msg::Latest(release::fetch_latest(build).map_err(|e| format!("{e:#}")))
+        });
+    }
+
+    /// Windows: install `choice` (None: by the GPU) from now on.
+    fn set_build(&mut self, choice: Option<Build>) {
+        self.config.windows_build = choice;
+        self.save_config();
+        self.latest = None;
+        if self.checking {
+            self.check_again = true;
+        } else {
+            self.check_updates();
+        }
     }
 
     fn refresh_checks(&mut self) {
@@ -393,6 +431,11 @@ impl GantryApp {
                 Msg::Latest(result) => {
                     self.checking = false;
                     self.last_checked = Some(Instant::now());
+                    // For the build set before: drop it, ask again.
+                    if std::mem::take(&mut self.check_again) {
+                        self.check_updates();
+                        continue;
+                    }
                     match result {
                         Ok(r) => {
                             self.latest = Some(r);
@@ -403,7 +446,7 @@ impl GantryApp {
                 }
                 Msg::Stage(stage, frac) => self.update = UpdateState::Running { stage, frac },
                 Msg::Updated(result) => {
-                    self.installed = self.larp_dir().and_then(|d| larp::installed_version(&d));
+                    self.reload_installed();
                     match result {
                         Ok(v) => {
                             self.just_updated = Some(v);
@@ -442,8 +485,7 @@ impl GantryApp {
                         (Pick::LarpDir, Some(dir)) => {
                             self.config.larp_dir = Some(dir);
                             self.save_config();
-                            self.installed =
-                                self.larp_dir().and_then(|d| larp::installed_version(&d));
+                            self.reload_installed();
                             self.reload_env();
                             self.refresh_checks();
                         }
@@ -608,9 +650,13 @@ impl GantryApp {
             }
         } else {
             if let Some(v) = self.just_updated {
+                let build = match self.installed_build {
+                    Some(b) if WINDOWS => format!(" ({} build)", b.label()),
+                    _ => String::new(),
+                };
                 ui.label(
                     RichText::new(format!(
-                        "Updated to {v}. The files it replaced are in {}.",
+                        "Updated to {v}{build}. The files it replaced are in {}.",
                         self.paths.backup_dir().display()
                     ))
                     .color(ACCENT),
@@ -654,7 +700,7 @@ impl GantryApp {
             );
             ui.label(
                 RichText::new(if WINDOWS {
-                    "Gantry downloads the latest Windows release from GitHub and checks it against its SHA-256. Then choose the game, and play."
+                    "Gantry downloads the latest Windows release for your GPU (NVIDIA or AMD Radeon) from GitHub and checks it against its SHA-256. Then choose the game, and play."
                 } else {
                     "Gantry downloads the latest Linux / Proton release from GitHub, checks it against its SHA-256, and sets up the Proton prefix, DLSS and d3dcompiler for you."
                 })
@@ -690,9 +736,14 @@ impl GantryApp {
                             .corner_radius(14)
                             .min_size(vec2(0.0, 52.0));
                             install = ui.add(button).clicked();
+                            let build = if WINDOWS {
+                                format!("{} build · ", r.build.label())
+                            } else {
+                                String::new()
+                            };
                             ui.label(
                                 RichText::new(format!(
-                                    "{} · into {}",
+                                    "{build}{} · into {}",
                                     size(full.size),
                                     target.display()
                                 ))
@@ -704,8 +755,12 @@ impl GantryApp {
                     }
                     None => {
                         ui.label(
-                            RichText::new(format!("{} has no FULL package for Linux.", r.version))
-                                .color(WARN),
+                            RichText::new(format!(
+                                "{} has no FULL package for {}.",
+                                r.version,
+                                r.build.label()
+                            ))
+                            .color(WARN),
                         );
                     }
                 },
@@ -745,6 +800,7 @@ impl GantryApp {
 
     fn update_card(&mut self, ui: &mut Ui, release: &Release) {
         let fresh = self.installed.is_none();
+        let switching = !fresh && self.switching_build(release);
         let asset = self
             .config
             .larp_dir
@@ -756,6 +812,8 @@ impl GantryApp {
                 ui.vertical(|ui| {
                     let title = if fresh {
                         format!("Install {}", release.version)
+                    } else if switching {
+                        format!("Switch to the {} build", release.build.label())
                     } else {
                         format!("{} is out", release.version)
                     };
@@ -771,10 +829,16 @@ impl GantryApp {
                         } else {
                             "FULL"
                         };
-                        ui.label(
-                            RichText::new(format!("{kind} package · {}", size(a.size)))
-                                .color(MUTED),
-                        );
+                        let mut line = format!("{kind} package · {}", size(a.size));
+                        if switching {
+                            line = format!("{} · {line}", release.version);
+                        } else if WINDOWS {
+                            line = format!("{} build · {line}", release.build.label());
+                        }
+                        ui.label(RichText::new(line).color(MUTED));
+                    }
+                    if switching {
+                        ui.label(RichText::new(self.build_reason()).size(12.0).color(MUTED));
                     }
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -787,7 +851,13 @@ impl GantryApp {
                             );
                         }
                         _ => {
-                            let label = if fresh { "Install" } else { "Update now" };
+                            let label = if fresh {
+                                "Install"
+                            } else if switching {
+                                "Switch now"
+                            } else {
+                                "Update now"
+                            };
                             let button = Button::new(
                                 RichText::new(label)
                                     .family(crate::theme::semibold())
@@ -828,6 +898,17 @@ impl GantryApp {
         });
         if start {
             self.start_update();
+        }
+    }
+
+    /// Why this build: the setting, or the GPU found.
+    fn build_reason(&self) -> String {
+        if self.config.windows_build.is_some() {
+            return "Chosen in Settings".into();
+        }
+        match build::gpus_if_known().and_then(build::main_gpu) {
+            Some(gpu) => format!("For your {}", gpu.name),
+            None => "For your GPU".into(),
         }
     }
 
@@ -1060,7 +1141,9 @@ impl GantryApp {
             }
         });
 
-        if !WINDOWS {
+        if WINDOWS {
+            self.build_section(ui, &mut action);
+        } else {
             self.proton_section(ui, &mut action);
         }
 
@@ -1111,6 +1194,58 @@ impl GantryApp {
         if let Some(action) = action {
             action(self);
         }
+    }
+
+    /// Windows: the NVIDIA or the AMD Radeon build, by the GPU or by choice.
+    fn build_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
+        section(ui, "Build", |ui| {
+            let current = self.config.windows_build;
+            let auto = match build::gpus_if_known() {
+                Some(gpus) => match build::main_gpu(gpus) {
+                    Some(gpu) => format!("Auto: {} ({})", build::for_gpus(gpus).label(), gpu.name),
+                    None => format!("Auto: {}", build::for_gpus(gpus).label()),
+                },
+                None => "Auto (by your GPU)".to_owned(),
+            };
+            let label = |choice: Option<Build>| match choice {
+                None => auto.clone(),
+                Some(Build::Amd) => "AMD Radeon (RX 6000 or newer)".to_owned(),
+                Some(_) => "NVIDIA".to_owned(),
+            };
+            let mut picked: Option<Option<Build>> = None;
+            egui::ComboBox::from_id_salt("build")
+                .selected_text(label(current))
+                .width(460.0)
+                .show_ui(ui, |ui| {
+                    for choice in [None, Some(Build::Nvidia), Some(Build::Amd)] {
+                        if ui
+                            .selectable_label(current == choice, label(choice))
+                            .clicked()
+                            && current != choice
+                        {
+                            picked = Some(choice);
+                        }
+                    }
+                });
+            if let Some(installed) = self.installed_build {
+                ui.label(
+                    RichText::new(format!("Installed: the {} build", installed.label()))
+                        .monospace()
+                        .size(12.0)
+                        .color(BODY),
+                );
+            }
+            ui.label(
+                RichText::new(
+                    "A different build is installed with its UPDATE package; the files it replaces go to the backup",
+                )
+                .size(12.0)
+                .color(MUTED),
+            );
+            if let Some(choice) = picked {
+                *action = Some(Box::new(move |app: &mut Self| app.set_build(choice)));
+            }
+        });
     }
 
     fn proton_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {

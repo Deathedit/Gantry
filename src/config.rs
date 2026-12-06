@@ -11,12 +11,17 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
+use crate::build::Build;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// The extracted `Larp` folder (holds `bin/larp.exe`).
     pub larp_dir: Option<PathBuf>,
     pub check_on_startup: bool,
+    /// Windows: `"nvidia"` or `"amd"` to install that build whatever the GPU;
+    /// unset picks it by the GPUs found.
+    pub windows_build: Option<Build>,
 }
 
 impl Default for Config {
@@ -24,6 +29,7 @@ impl Default for Config {
         Self {
             larp_dir: None,
             check_on_startup: true,
+            windows_build: None,
         }
     }
 }

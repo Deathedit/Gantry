@@ -10,6 +10,7 @@ use std::process::{Child, Command, Stdio};
 
 use anyhow::Context as _;
 
+use crate::build::{self, Build};
 use crate::version::Version;
 
 /// True on Windows: no Proton, larp runs natively through `bin\launch.ps1`.
@@ -183,8 +184,9 @@ pub fn system_checks(dir: &Path) -> anyhow::Result<Report> {
     })
 }
 
-/// Windows: the game folder, larp's DLSS DLLs and the GPU. Proton, the
-/// prefix and d3dcompiler do not apply (Windows has its own d3dcompiler).
+/// Windows: the game folder, the build, its upscaler DLLs (DLSS, or FSR for
+/// the AMD build) and the GPU. Proton, the prefix and d3dcompiler do not
+/// apply (Windows has its own d3dcompiler).
 fn windows_checks(dir: &Path) -> Report {
     let mut checks = Vec::new();
     let game = game_dir(dir);
@@ -198,15 +200,38 @@ fn windows_checks(dir: &Path) -> Report {
         },
         ok: game_ok,
     });
-    let dlss = dir.join("bin/dlss");
-    let dlls = ["nvngx_dlss.dll", "nvngx_dlssg.dll", "nvngx_dlssd.dll"];
-    let present = dlls.iter().filter(|d| dlss.join(d).is_file()).count();
+    let installed = Build::installed(dir).unwrap_or(Build::Nvidia);
     checks.push(Check {
-        name: "DLSS",
-        value: format!("{present} / {} DLLs", dlls.len()),
-        ok: dlss.join(dlls[0]).is_file(),
+        name: "Build",
+        value: installed.label().into(),
+        ok: true,
     });
-    if let Some(gpu) = nvidia_gpu() {
+    let (name, folder, dlls) = match installed {
+        Build::Amd => (
+            "FSR",
+            dir.join("bin/fsr"),
+            [
+                "amd_fidelityfx_loader_dx12.dll",
+                "amd_fidelityfx_upscaler_dx12.dll",
+                "amd_fidelityfx_framegeneration_dx12.dll",
+            ],
+        ),
+        _ => (
+            "DLSS",
+            dir.join("bin/dlss"),
+            ["nvngx_dlss.dll", "nvngx_dlssg.dll", "nvngx_dlssd.dll"],
+        ),
+    };
+    let present = dlls.iter().filter(|d| folder.join(d).is_file()).count();
+    checks.push(Check {
+        name,
+        value: format!("{present} / {} DLLs", dlls.len()),
+        ok: folder.join(dlls[0]).is_file(),
+    });
+    // Also makes the GPUs known to Settings' "Auto" early on.
+    let gpus = build::gpus();
+    let gpu = nvidia_gpu().or_else(|| build::main_gpu(gpus).map(|g| g.name.clone()));
+    if let Some(gpu) = gpu {
         checks.push(Check {
             name: "GPU",
             value: gpu,
