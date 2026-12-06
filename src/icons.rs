@@ -102,7 +102,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, side: f32, framed: bool) -> Response
 
 /// An icon followed by text, as one frameless clickable item.
 pub fn icon_link(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> Response {
-    let font = FontId::proportional(14.0);
+    let font = FontId::new(14.0, crate::theme::semibold());
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font.clone(), color);
@@ -152,7 +152,7 @@ pub fn play_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
         }
         let ink = crate::theme::ON_ACCENT;
         ui.painter().rect_filled(rect, CornerRadius::same(16), fill);
-        let font = FontId::proportional(20.0);
+        let font = FontId::new(20.0, crate::theme::display());
         let galley = ui
             .painter()
             .layout_no_wrap(label.to_owned(), font.clone(), ink);

@@ -52,6 +52,7 @@
               ./Cargo.toml
               ./Cargo.lock
               ./src
+              ./assets
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;

@@ -457,7 +457,12 @@ impl GantryApp {
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             wordmark(ui);
-            ui.label(RichText::new("gantry").size(22.0).strong().color(TEXT));
+            ui.label(
+                RichText::new("gantry")
+                    .size(22.0)
+                    .family(crate::theme::display())
+                    .color(TEXT),
+            );
             ui.label(RichText::new("for larp").size(13.0).color(MUTED));
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -591,7 +596,7 @@ impl GantryApp {
                     ui.label(
                         RichText::new(format!("What's in {}", release.version))
                             .size(18.0)
-                            .strong()
+                            .family(crate::theme::display())
                             .color(TEXT),
                     );
                     ui.add_space(4.0);
@@ -611,7 +616,12 @@ impl GantryApp {
         let mut install = false;
         let mut retry = false;
         card(ui, |ui| {
-            ui.label(RichText::new("Get larp").size(24.0).strong().color(TEXT));
+            ui.label(
+                RichText::new("Get larp")
+                    .size(24.0)
+                    .family(crate::theme::display())
+                    .color(TEXT),
+            );
             ui.label(
                 RichText::new(
                     "Gantry downloads the latest Linux / Proton release from GitHub, checks it against its SHA-256, and sets up the Proton prefix, DLSS and d3dcompiler for you.",
@@ -640,7 +650,7 @@ impl GantryApp {
                             let button = Button::new(
                                 RichText::new(format!("Install {}", r.version))
                                     .size(17.0)
-                                    .strong()
+                                    .family(crate::theme::display())
                                     .color(ON_ACCENT),
                             )
                             .fill(ACCENT)
@@ -717,7 +727,12 @@ impl GantryApp {
                     } else {
                         format!("{} is out", release.version)
                     };
-                    ui.label(RichText::new(title).size(20.0).strong().color(TEXT));
+                    ui.label(
+                        RichText::new(title)
+                            .size(20.0)
+                            .family(crate::theme::display())
+                            .color(TEXT),
+                    );
                     if let Some(a) = asset {
                         let kind = if a.name.contains("UPDATE") {
                             "UPDATE"
@@ -741,10 +756,14 @@ impl GantryApp {
                         }
                         _ => {
                             let label = if fresh { "Install" } else { "Update now" };
-                            let button = Button::new(RichText::new(label).strong().color(ACCENT))
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::new(1.0, ACCENT))
-                                .min_size(vec2(0.0, 44.0));
+                            let button = Button::new(
+                                RichText::new(label)
+                                    .family(crate::theme::semibold())
+                                    .color(ACCENT),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::new(1.0, ACCENT))
+                            .min_size(vec2(0.0, 44.0));
                             let enabled = asset.is_some() && self.game.is_none();
                             start = ui
                                 .add_enabled(enabled, button)
@@ -809,7 +828,12 @@ impl GantryApp {
         let mut refresh = false;
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("System").size(16.0).strong().color(TEXT));
+                ui.label(
+                    RichText::new("System")
+                        .size(16.0)
+                        .family(crate::theme::display())
+                        .color(TEXT),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.checks_loading {
                         ui.spinner();
@@ -857,7 +881,12 @@ impl GantryApp {
         ui.add_space(16.0);
         let mut change = false;
         card(ui, |ui| {
-            ui.label(RichText::new("Game").size(16.0).strong().color(TEXT));
+            ui.label(
+                RichText::new("Game")
+                    .size(16.0)
+                    .family(crate::theme::display())
+                    .color(TEXT),
+            );
             match &self.game_exe {
                 Some(exe) => ui.label(RichText::new(exe).monospace().size(12.0).color(MUTED)),
                 None => ui.label(RichText::new("Not chosen").color(WARN)),
@@ -949,7 +978,12 @@ impl GantryApp {
 
     fn settings(&mut self, ui: &mut Ui) {
         ui.set_max_width(760.0);
-        ui.label(RichText::new("Settings").size(28.0).strong().color(TEXT));
+        ui.label(
+            RichText::new("Settings")
+                .size(28.0)
+                .family(crate::theme::display())
+                .color(TEXT),
+        );
         ui.add_space(16.0);
 
         let mut action: Option<Action> = None;
@@ -1157,7 +1191,12 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     card(ui, |ui| {
-        ui.label(RichText::new(title).size(16.0).strong().color(TEXT));
+        ui.label(
+            RichText::new(title)
+                .size(16.0)
+                .family(crate::theme::display())
+                .color(TEXT),
+        );
         ui.add_space(2.0);
         add(ui);
     });
@@ -1176,7 +1215,12 @@ fn notes(ui: &mut Ui, body: &str) {
         match line {
             Note::Heading(h) => {
                 ui.add_space(6.0);
-                ui.label(RichText::new(h).size(15.0).strong().color(TEXT));
+                ui.label(
+                    RichText::new(h)
+                        .size(15.0)
+                        .family(crate::theme::semibold())
+                        .color(TEXT),
+                );
             }
             Note::Bullet(depth, text) => {
                 ui.horizontal_top(|ui| {

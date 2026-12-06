@@ -34,6 +34,12 @@ scripts executable and makes that fallback check for a `flake.nix` first.
 | `~/.cache/gantry/last-run.log` | output of the last launch |
 | `~/.cache/gantry/backup/` | files the last update replaced |
 
+## Fonts
+
+`assets/fonts` bundles the design's typefaces as variable fonts from Google Fonts, each under the SIL Open
+Font License 1.1 (licence text beside each file): Inter (text), Space Grotesk (headings, Play) and
+JetBrains Mono (versions, paths, status values).
+
 ## Build and run
 
 ```sh
