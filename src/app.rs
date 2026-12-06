@@ -21,6 +21,7 @@ use crate::setup;
 use crate::theme::{
     ACCENT, BODY, CARD_RADIUS, DIVIDER, GROUND, MUTED, ON_ACCENT, RAISED, SURFACE, TEXT, WARN,
 };
+use crate::tray::{self, Tray};
 use crate::update;
 use crate::version::Version;
 
@@ -109,6 +110,11 @@ pub struct GantryApp {
     game: Option<Child>,
     last_run: Option<String>,
 
+    /// Where the tray icon sends its clicks (main.rs reads them).
+    tray_events: Sender<tray::Event>,
+    /// The tray icon, while the window is closed for the game.
+    tray: Option<Tray>,
+
     view: View,
     picking: bool,
     #[cfg(feature = "screenshot")]
@@ -116,7 +122,11 @@ pub struct GantryApp {
 }
 
 impl GantryApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, paths: Paths) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        paths: Paths,
+        tray_events: Sender<tray::Event>,
+    ) -> Self {
         crate::theme::install(&cc.egui_ctx);
         let (config, notice) = Config::load(&paths.config_file);
         let (tx, rx) = channel();
@@ -146,6 +156,8 @@ impl GantryApp {
             protons: Vec::new(),
             game: None,
             last_run: None,
+            tray_events,
+            tray: None,
             view: View::Home,
             picking: false,
             #[cfg(feature = "screenshot")]
@@ -164,6 +176,45 @@ impl GantryApp {
             app.check_updates();
         }
         app
+    }
+
+    // ---- tray ----------------------------------------------------------
+
+    /// The window was closed for the game, with the icon in the tray.
+    pub fn in_tray(&self) -> bool {
+        self.tray.is_some()
+    }
+
+    /// While in the tray: notes whether the game has ended. True while it runs.
+    pub fn game_running(&mut self) -> bool {
+        self.poll_game();
+        self.game.is_some()
+    }
+
+    /// The window again, after the tray: a new window brings a new context.
+    pub fn reopen(&mut self, cc: &eframe::CreationContext<'_>) {
+        self.tray = None;
+        self.ctx = cc.egui_ctx.clone();
+        crate::theme::install(&self.ctx);
+        self.reload_installed();
+        self.reload_env();
+        self.refresh_checks();
+    }
+
+    /// Puts the icon in the tray and closes the window; main.rs opens it again
+    /// from the tray or when the game ends. Without a tray, minimizes instead.
+    fn hide_to_tray(&mut self) {
+        match Tray::new(self.tray_events.clone()) {
+            Ok(t) => {
+                self.tray = Some(t);
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => {
+                self.notice = Some(format!("Could not put Gantry in the tray: {e:#}"));
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+        }
     }
 
     // ---- state ---------------------------------------------------------
@@ -364,6 +415,9 @@ impl GantryApp {
             Ok(child) => {
                 self.game = Some(child);
                 self.last_run = None;
+                if self.config.tray_while_playing {
+                    self.hide_to_tray();
+                }
             }
             Err(e) => self.last_run = Some(format!("Could not start: {e:#}")),
         }
@@ -1147,6 +1201,25 @@ impl GantryApp {
             self.proton_section(ui, &mut action);
         }
 
+        section(ui, "While playing", |ui| {
+            if ui
+                .checkbox(
+                    &mut self.config.tray_while_playing,
+                    "Hide Gantry in the tray while the game runs",
+                )
+                .changed()
+            {
+                action = Some(Box::new(|app: &mut Self| app.save_config()));
+            }
+            ui.label(
+                RichText::new(
+                    "The window comes back when the game exits, or from the tray icon's menu",
+                )
+                .size(12.0)
+                .color(MUTED),
+            );
+        });
+
         section(ui, "Updates", |ui| {
             if ui
                 .checkbox(
@@ -1294,6 +1367,14 @@ impl eframe::App for GantryApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.drain();
         self.poll_game();
+        #[cfg(feature = "screenshot")]
+        if self
+            .shot
+            .as_mut()
+            .is_some_and(|s| std::mem::take(&mut s.play))
+        {
+            self.launch();
+        }
         #[cfg(feature = "screenshot")]
         if let Some(shot) = &mut self.shot {
             shot.tick(ui.ctx());

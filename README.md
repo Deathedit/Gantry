@@ -30,12 +30,23 @@ The same app, built for Windows (see [CI](#ci)), works with larp's Windows packa
 - **Play** runs `bin\launch.ps1`, as `series-x.cmd` does. The game comes from `game-dir.txt` in the Larp folder
   (what larp's `configure.cmd` writes), which Gantry's Game card sets; frame-rate cap and stream budget stay in
   larp's `options.ini`.
-- **System** shows the game folder, the build, its DLSS DLLs (FSR for the AMD build) and the GPU. No Proton, prefix or d3dcompiler: Windows has
-  its own.
+- **System** shows the game folder, the build, its DLSS DLLs (FSR for the AMD build) and the GPU. No Proton,
+  prefix or d3dcompiler: Windows has its own.
 
 Gantry's own settings are in `%APPDATA%\gantry\config\config.toml`, its cache (last run's log, backup) in
 `%LOCALAPPDATA%\gantry\cache`. The exe is not signed, so the first start shows SmartScreen's "Windows protected
 your PC": **More info → Run anyway**.
+
+## Tray while playing
+
+When the game starts, Gantry closes its window into a tray icon (Settings → While playing turns this off). The
+window comes back when the game exits, from a click on the icon, or from its menu's **Show Gantry**; **Quit Gantry**
+quits and leaves the game running. Closing the window yourself still quits Gantry.
+
+On Linux the icon is a StatusNotifierItem: KDE, most Wayland bars (Waybar, niri / Hyprland shells), and GNOME
+with the AppIndicator extension show it. Without a tray Gantry stays open (and asks to be minimized). The window
+is closed rather than hidden because Wayland has no way to hide a window, and niri none to minimize one. On
+Windows it is a notification-area icon.
 
 ## d3dcompiler_47.dll
 
@@ -56,7 +67,7 @@ Linux paths:
 
 | Path | What |
 | --- | --- |
-| `~/.config/gantry/config.toml` | Larp folder, update check on startup |
+| `~/.config/gantry/config.toml` | Larp folder, update check on startup, tray while playing |
 | `~/.config/larp/linux.env` | larp's settings (read by `run.sh`) |
 | `~/.cache/gantry/last-run.log` | output of the last launch |
 | `~/.cache/gantry/backup/` | files the last update replaced |

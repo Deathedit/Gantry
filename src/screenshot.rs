@@ -1,6 +1,8 @@
 //! `--features screenshot`: with `GANTRY_SCREENSHOT=/path/out.png`, saves the
 //! window a few seconds after start (time for the update check), then quits.
-//! `GANTRY_SCREENSHOT_VIEW=settings` shows the settings page instead.
+//! `GANTRY_SCREENSHOT_VIEW=settings` shows the settings page instead;
+//! `GANTRY_SCREENSHOT_VIEW=play` presses Play once at start (for the tray: the
+//! window closes, and the shot is taken once it has come back).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -10,6 +12,8 @@ pub struct Shot {
     start: Instant,
     requested: bool,
     pub settings: bool,
+    /// Press Play on the first frame.
+    pub play: bool,
 }
 
 impl Shot {
@@ -20,6 +24,7 @@ impl Shot {
             start: Instant::now(),
             requested: false,
             settings: std::env::var("GANTRY_SCREENSHOT_VIEW").is_ok_and(|v| v == "settings"),
+            play: std::env::var("GANTRY_SCREENSHOT_VIEW").is_ok_and(|v| v == "play"),
         })
     }
 

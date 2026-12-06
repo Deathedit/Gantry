@@ -15,6 +15,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 toml = "1"
+# eframe's own winit, for the event loop that outlives a window (main.rs).
+winit = { version = "0.30", default-features = false }
 # rustls with ring (installed in main.rs): ureq's default, aws-lc, needs cmake.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "json"] }
@@ -22,6 +24,15 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 png = { version = "0.18", optional = true }
 # Only deflate: the release zips use it, and the other codecs pull in C builds.
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# The tray icon while the game runs. Linux: a StatusNotifierItem over D-Bus,
+# in pure Rust (zbus, which rfd already uses), no GTK.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+
+# Windows: a notification-area icon on its own thread and message loop.
+[target.'cfg(windows)'.dependencies]
+tray-item = "0.10"
 
 [build-dependencies]
 # The Windows icon and version info in gantry.exe (build.rs); unused elsewhere.

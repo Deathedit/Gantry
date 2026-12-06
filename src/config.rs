@@ -19,6 +19,8 @@ pub struct Config {
     /// The extracted `Larp` folder (holds `bin/larp.exe`).
     pub larp_dir: Option<PathBuf>,
     pub check_on_startup: bool,
+    /// Close the window into a tray icon while the game runs.
+    pub tray_while_playing: bool,
     /// Windows: `"nvidia"` or `"amd"` to install that build whatever the GPU;
     /// unset picks it by the GPUs found.
     pub windows_build: Option<Build>,
@@ -29,6 +31,7 @@ impl Default for Config {
         Self {
             larp_dir: None,
             check_on_startup: true,
+            tray_while_playing: true,
             windows_build: None,
         }
     }
