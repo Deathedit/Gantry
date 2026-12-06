@@ -4,14 +4,12 @@
 use std::f32::consts::TAU;
 
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    Align2, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
+    Vec2, pos2, vec2,
 };
 
 #[derive(Clone, Copy)]
 pub enum Icon {
-    Play,
-    Check,
     Gear,
     Refresh,
     Close,
@@ -23,22 +21,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     let r = rect.width().min(rect.height()) / 2.0;
     let stroke = Stroke::new((r * 0.2).max(1.6), color);
     match icon {
-        Icon::Play => {
-            let points = vec![
-                pos2(c.x - r * 0.55, c.y - r * 0.8),
-                pos2(c.x + r * 0.8, c.y),
-                pos2(c.x - r * 0.55, c.y + r * 0.8),
-            ];
-            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
-        }
-        Icon::Check => {
-            let points = vec![
-                pos2(c.x - r * 0.75, c.y + r * 0.05),
-                pos2(c.x - r * 0.2, c.y + r * 0.6),
-                pos2(c.x + r * 0.8, c.y - r * 0.55),
-            ];
-            painter.add(Shape::line(points, stroke));
-        }
         Icon::Gear => {
             for i in 0..8 {
                 let a = i as f32 / 8.0 * TAU;
@@ -101,7 +83,13 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, side: f32, framed: bool) -> Response
 }
 
 /// An icon followed by text, as one frameless clickable item.
-pub fn icon_link(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> Response {
+pub fn icon_link(
+    ui: &mut Ui,
+    icon: Icon,
+    text: &str,
+    color: Color32,
+    icon_color: Color32,
+) -> Response {
     let font = FontId::new(14.0, crate::theme::semibold());
     let galley = ui
         .painter()
@@ -111,18 +99,18 @@ pub fn icon_link(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> Respons
     let size = vec2(icon_side + gap + galley.size().x, 36.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
-        let color = if !ui.is_enabled() {
-            color.gamma_multiply(0.4)
+        let (color, icon_color) = if !ui.is_enabled() {
+            (color.gamma_multiply(0.4), icon_color.gamma_multiply(0.4))
         } else if response.hovered() {
-            crate::theme::ACCENT
+            (crate::theme::LINK, crate::theme::LINK)
         } else {
-            color
+            (color, icon_color)
         };
         let icon_rect = Rect::from_center_size(
             pos2(rect.left() + icon_side / 2.0, rect.center().y),
             Vec2::splat(icon_side),
         );
-        paint(ui.painter(), icon_rect, icon, color);
+        paint(ui.painter(), icon_rect, icon, icon_color);
         ui.painter().text(
             pos2(rect.left() + icon_side + gap, rect.center().y),
             Align2::LEFT_CENTER,
@@ -132,50 +120,4 @@ pub fn icon_link(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> Respons
         );
     }
     response
-}
-
-/// The big Play button: accent fill, a drawn triangle and a label.
-pub fn play_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
-    let size = vec2(170.0, 60.0);
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    if ui.is_rect_visible(rect) {
-        let mut fill = crate::theme::ACCENT;
-        if !enabled {
-            fill = fill.gamma_multiply(0.35);
-        } else if response.hovered() {
-            fill = Color32::from_rgb(0xD8, 0xFF, 0x5A);
-        }
-        let ink = crate::theme::ON_ACCENT;
-        ui.painter().rect_filled(rect, CornerRadius::same(16), fill);
-        let font = FontId::new(20.0, crate::theme::display());
-        let galley = ui
-            .painter()
-            .layout_no_wrap(label.to_owned(), font.clone(), ink);
-        let icon_side = 16.0;
-        let gap = 12.0;
-        let total = icon_side + gap + galley.size().x;
-        let left = rect.center().x - total / 2.0;
-        let icon_rect = Rect::from_center_size(
-            pos2(left + icon_side / 2.0, rect.center().y),
-            Vec2::splat(icon_side),
-        );
-        paint(ui.painter(), icon_rect, Icon::Play, ink);
-        ui.painter().text(
-            pos2(left + icon_side + gap, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            font,
-            ink,
-        );
-    }
-    if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
 }

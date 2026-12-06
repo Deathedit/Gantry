@@ -74,8 +74,8 @@ Linux paths:
 
 ## Fonts
 
-`assets/fonts` bundles the design's typefaces as variable fonts from Google Fonts, each under the SIL Open
-Font License 1.1 (licence text beside each file): Inter (text), Space Grotesk (headings, Play) and
+`assets/fonts` bundles the design's typefaces from Google Fonts, each under the SIL Open Font License 1.1
+(licence text beside each file): Anton (the wordmark, headings, Play), Inter (text; a variable font) and
 JetBrains Mono (versions, paths, status values).
 
 ## Build and run

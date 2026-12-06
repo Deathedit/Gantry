@@ -6,9 +6,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Button, CentralPanel, Color32, Frame, Layout, Margin, Panel, ProgressBar, RichText,
-    ScrollArea, Sense, Stroke, Ui, pos2, vec2,
+    Align, Button, CentralPanel, Color32, FontId, Frame, Layout, Margin, Panel, Rect, RichText,
+    ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
+
+use crate::art::{self, Art, Palm, Scene};
 
 use crate::build::{self, Build};
 use crate::config::{Config, Paths};
@@ -19,7 +21,8 @@ use crate::proton::{self, Proton};
 use crate::release::{self, Release};
 use crate::setup;
 use crate::theme::{
-    ACCENT, BODY, CARD_RADIUS, DIVIDER, GROUND, MUTED, ON_ACCENT, RAISED, SURFACE, TEXT, WARN,
+    self, BODY, CARD_RADIUS, DIVIDER, GOLD, GROUND, LINK, MUTED, OK, ON_SUNSET, PINK, RAISED,
+    SURFACE, TEXT, WARN, hex,
 };
 use crate::tray::{self, Tray};
 use crate::update;
@@ -115,6 +118,9 @@ pub struct GantryApp {
     /// The tray icon, while the window is closed for the game.
     tray: Option<Tray>,
 
+    /// The sunset's textures (made again for each window).
+    art: Art,
+
     view: View,
     picking: bool,
     #[cfg(feature = "screenshot")]
@@ -158,6 +164,7 @@ impl GantryApp {
             last_run: None,
             tray_events,
             tray: None,
+            art: Art::new(&cc.egui_ctx),
             view: View::Home,
             picking: false,
             #[cfg(feature = "screenshot")]
@@ -196,6 +203,7 @@ impl GantryApp {
         self.tray = None;
         self.ctx = cc.egui_ctx.clone();
         crate::theme::install(&self.ctx);
+        self.art = Art::new(&self.ctx);
         self.reload_installed();
         self.reload_env();
         self.refresh_checks();
@@ -562,11 +570,12 @@ impl GantryApp {
         match child.try_wait() {
             Ok(None) => {}
             Ok(Some(status)) => {
-                self.last_run = Some(match status.code() {
-                    Some(0) => "Last run ended normally".into(),
-                    Some(code) => format!("Last run exited with code {code}"),
-                    None => "Last run was stopped".into(),
-                });
+                // Only a run that went wrong is worth a line under Play.
+                self.last_run = match status.code() {
+                    Some(0) => None,
+                    Some(code) => Some(format!("The last run exited with code {code}")),
+                    None => Some("The last run was stopped".into()),
+                };
                 self.game = None;
             }
             Err(e) => {
@@ -582,10 +591,11 @@ impl GantryApp {
         ui.horizontal(|ui| {
             wordmark(ui);
             ui.label(
-                RichText::new("gantry")
-                    .size(22.0)
-                    .family(crate::theme::display())
-                    .color(TEXT),
+                RichText::new("GANTRY")
+                    .size(26.0)
+                    .family(theme::display())
+                    .color(TEXT)
+                    .extra_letter_spacing(1.0),
             );
             ui.label(RichText::new("for larp").size(13.0).color(MUTED));
 
@@ -609,98 +619,216 @@ impl GantryApp {
                         View::Settings => View::Home,
                     };
                 }
-                let proton = self
-                    .report
-                    .checks
-                    .iter()
-                    .find(|c| c.name == "Proton" && c.ok)
-                    .map(|c| c.value.clone());
-                if let Some(proton) = proton {
-                    chip(ui, &proton);
-                }
                 if let Some(v) = self.installed {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(v.to_string())
-                            .monospace()
-                            .size(13.0)
-                            .color(TEXT),
-                    )
-                    .on_hover_text("Installed larp version");
+                    chip(ui, &format!("{v} installed")).on_hover_text("Installed larp version");
+                }
+                if WINDOWS {
+                    if let Some(b) = self.installed_build {
+                        chip(ui, &format!("{} build", b.label()));
+                    }
+                } else if self.installed.is_some() {
+                    let proton = self
+                        .proton_path
+                        .as_deref()
+                        .map_or("auto".to_owned(), |p| proton::label(Path::new(p)));
+                    chip(ui, &format!("Proton · {proton}")).on_hover_text("Chosen in Settings");
                 }
             });
         });
     }
 
     fn home(&mut self, ui: &mut Ui) {
+        if self.larp_dir().is_none() {
+            CentralPanel::default()
+                .frame(Frame::new().fill(GROUND).inner_margin(Margin {
+                    left: 28,
+                    right: 28,
+                    top: 20,
+                    bottom: 28,
+                }))
+                .show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| self.get_larp(ui));
+                });
+            return;
+        }
+
         Panel::right("side")
-            .exact_size(340.0)
+            .exact_size(340.0 + 28.0)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(GROUND).inner_margin(Margin {
                 left: 0,
-                right: 32,
-                top: 32,
+                right: 28,
+                top: 20,
                 bottom: 24,
             }))
-            .show(ui, |ui| self.side(ui));
-
-        CentralPanel::default()
-            .frame(Frame::new().fill(GROUND).inner_margin(Margin::same(32)))
             .show(ui, |ui| {
-                Panel::bottom("play")
-                    .resizable(false)
-                    .show_separator_line(false)
-                    .frame(Frame::new().inner_margin(Margin {
-                        top: 16,
-                        ..Margin::ZERO
-                    }))
-                    .show(ui, |ui| self.play_row(ui));
                 ScrollArea::vertical()
                     .auto_shrink(false)
-                    .show(ui, |ui| self.status(ui));
+                    .show(ui, |ui| self.side(ui));
             });
+        CentralPanel::default()
+            .frame(Frame::new().fill(GROUND).inner_margin(Margin {
+                left: 28,
+                right: 20,
+                top: 20,
+                bottom: 28,
+            }))
+            .show(ui, |ui| self.hero(ui));
     }
 
-    fn status(&mut self, ui: &mut Ui) {
+    /// The sunset with "Ready when you are" and Play.
+    ///
+    /// Laid out as the design is: the text sits at the bottom, and the
+    /// horizon runs through the heading's second line, with the sun setting
+    /// behind it. The design is drawn for a hero of about 860 × 700; `k`
+    /// scales it to this one.
+    fn hero(&mut self, ui: &mut Ui) {
+        let rect = ui.available_rect_before_wrap();
+        ui.allocate_rect(rect, Sense::hover());
+        let (w, h) = (rect.width(), rect.height());
+        let k = (h / 700.0).min(w / 860.0).clamp(0.7, 1.45);
+
+        // What shows under Play: a missing game, or a run that went wrong.
+        let note = if self.game_exe.is_none() {
+            Some(("Choose the game before you play.".to_owned(), false))
+        } else {
+            self.last_run.clone().map(|l| (l, true))
+        };
+        let title = 96.0 * k;
+        let line = title * 0.95;
+        let button = (64.0 * k).max(56.0);
+        let note_h = if note.is_some() {
+            let row = ui.fonts_mut(|f| f.row_height(&FontId::proportional(14.0)));
+            let action = if matches!(note, Some((_, true))) {
+                row + 4.0
+            } else {
+                ui.spacing().interact_size.y
+            };
+            action + 8.0 + row + 14.0
+        } else {
+            0.0
+        };
+        let bottom = 36.0 * k;
+        let line2_top = rect.bottom() - bottom - note_h - button - 22.0 * k - line;
+        let content_top = line2_top - line - 14.0 * k - 16.0;
+        let horizon = (line2_top + 17.0 * k).clamp(rect.top() + h * 0.45, rect.bottom() - 40.0);
+
+        let frac = |y: f32| (y - rect.top()) / h;
+        let scene = Scene {
+            horizon: frac(horizon),
+            // 300 across, its bottom 13 below the horizon.
+            sun: (0.5, frac(horizon - 137.0 * k), 300.0 * k),
+            palms: vec![
+                Palm {
+                    foot: ((0.04 * w + 0.48 * 210.0 * k) / w, frac(horizon + 14.0 * k)),
+                    height: 336.0 * k,
+                    mirrored: false,
+                },
+                Palm {
+                    foot: ((0.94 * w - 0.46 * 150.0 * k) / w, frac(horizon + 14.0 * k)),
+                    height: 240.0 * k,
+                    mirrored: true,
+                },
+            ],
+        };
+        self.art.paint_scene(ui.painter(), rect, 28, &scene);
+        let scrim_top = (content_top - 120.0 * k).max(rect.top());
+        ui.painter().add(art::scrim(
+            Rect::from_min_max(pos2(rect.left(), scrim_top), rect.max),
+            true,
+            &[(0.0, 0.0), (0.45, 0.86), (1.0, 1.0)],
+        ));
+
+        let content = Rect::from_min_max(
+            pos2(rect.left() + 40.0, rect.top() + 24.0),
+            pos2(rect.right() - 40.0, rect.bottom() - bottom),
+        );
+        let mut play = false;
+        let mut choose = false;
+        let mut log = false;
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(content)
+                .layout(Layout::bottom_up(Align::Center)),
+            |ui| {
+                // Bottom up: Play and what is under it first.
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if let Some((text, failed)) = &note {
+                    if *failed {
+                        log = ui.link(RichText::new("Open log").strong()).clicked();
+                    } else {
+                        choose = ui.button("Choose the game…").clicked();
+                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(text).size(14.0).color(WARN));
+                    ui.add_space(14.0);
+                }
+                let running = self.game.is_some();
+                let ready = self.game_exe.is_some() && !running && !self.update_running();
+                let label = if running { "RUNNING…" } else { "PLAY" };
+                play = sunset_button(
+                    ui,
+                    &self.art,
+                    label,
+                    28.0 * button / 64.0,
+                    button,
+                    ready,
+                    true,
+                )
+                .clicked();
+                ui.add_space(22.0 * k);
+                for text in ["YOU ARE", "READY WHEN"] {
+                    ui.label(
+                        RichText::new(text)
+                            .size(title)
+                            .family(theme::display())
+                            .color(TEXT)
+                            .line_height(Some(line)),
+                    );
+                }
+                ui.add_space(14.0 * k);
+                let platform = if WINDOWS {
+                    format!(
+                        "Windows · {}",
+                        self.installed_build.unwrap_or(Build::Nvidia).label()
+                    )
+                } else {
+                    "Linux · Proton".to_owned()
+                };
+                let version = self
+                    .installed
+                    .map(|v| format!(" · larp {v}"))
+                    .unwrap_or_default();
+                ui.label(eyebrow(&format!("{platform}{version}")));
+            },
+        );
+        if play {
+            self.launch();
+        }
+        if choose {
+            self.pick(Pick::GameExe);
+        }
+        if log {
+            open(&self.paths.run_log());
+        }
+    }
+
+    /// The right column: the release, the system, the update check.
+    fn side(&mut self, ui: &mut Ui) {
         if let Some(notice) = &self.notice {
             ui.label(RichText::new(notice).color(WARN));
-            ui.add_space(8.0);
+            ui.add_space(12.0);
         }
-
-        if self.larp_dir().is_none() {
-            self.get_larp_card(ui);
-            return;
-        }
-
-        let up_to_date =
-            self.latest.is_some() && self.installed.is_some() && !self.update_available();
-        let line = if self.checking {
-            RichText::new("Checking for updates…").color(MUTED)
-        } else if up_to_date && let Some(t) = self.last_checked {
-            RichText::new(format!("Up to date · checked {}", ago(t))).color(ACCENT)
-        } else if let Some(e) = &self.check_error {
-            RichText::new(format!("Update check failed: {e}")).color(WARN)
-        } else if let Some(t) = self.last_checked {
-            RichText::new(format!("Checked {}", ago(t))).color(MUTED)
-        } else {
-            RichText::new("Not checked for updates yet").color(MUTED)
-        };
-        ui.horizontal(|ui| {
-            if up_to_date && !self.checking {
-                let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                icons::paint(ui.painter(), rect, Icon::Check, ACCENT);
-            }
-            ui.label(line.size(15.0));
-        });
-        ui.add_space(16.0);
-
         if self.update_available()
             || self.update_running()
             || matches!(self.update, UpdateState::Failed(_))
         {
             if let Some(release) = self.latest.clone() {
                 self.update_card(ui, &release);
+                ui.add_space(16.0);
             }
         } else {
             if let Some(v) = self.just_updated {
@@ -713,143 +841,33 @@ impl GantryApp {
                         "Updated to {v}{build}. The files it replaced are in {}.",
                         self.paths.backup_dir().display()
                     ))
-                    .color(ACCENT),
+                    .color(OK),
                 );
-                ui.add_space(8.0);
+                ui.add_space(12.0);
             }
             if let Some(release) = self
                 .latest
-                .as_ref()
+                .clone()
                 .filter(|r| Some(r.version) == self.installed)
             {
                 card(ui, |ui| {
-                    ui.label(
-                        RichText::new(format!("What's in {}", release.version))
-                            .size(18.0)
-                            .family(crate::theme::display())
-                            .color(TEXT),
-                    );
-                    ui.add_space(4.0);
-                    notes(ui, &release.notes);
-                    ui.add_space(4.0);
-                    ui.hyperlink_to("Release page", &release.url);
-                });
-            }
-        }
-    }
-
-    /// No larp yet: install the latest release, or point at an existing folder.
-    fn get_larp_card(&mut self, ui: &mut Ui) {
-        let default_dir = self.paths.default_install_dir();
-        let target = self.config.larp_dir.clone().unwrap_or(default_dir);
-        let mut pick = None;
-        let mut install = false;
-        let mut retry = false;
-        card(ui, |ui| {
-            ui.label(
-                RichText::new("Get larp")
-                    .size(24.0)
-                    .family(crate::theme::display())
-                    .color(TEXT),
-            );
-            ui.label(
-                RichText::new(if WINDOWS {
-                    "Gantry downloads the latest Windows release for your GPU (NVIDIA or AMD Radeon) from GitHub and checks it against its SHA-256. Then choose the game, and play."
-                } else {
-                    "Gantry downloads the latest Linux / Proton release from GitHub, checks it against its SHA-256, and sets up the Proton prefix, DLSS and d3dcompiler for you."
-                })
-                .color(MUTED),
-            );
-            if let Some(d) = &self.config.larp_dir {
-                ui.label(
-                    RichText::new(format!("{} has no larp in it yet.", d.display())).color(WARN),
-                );
-            }
-            ui.add_space(8.0);
-
-            if let UpdateState::Running { stage, frac } = &self.update {
-                ui.add(ProgressBar::new(*frac).fill(ACCENT).desired_height(4.0));
-                ui.label(RichText::new(stage).monospace().size(12.0).color(MUTED));
-                return;
-            }
-            if let UpdateState::Failed(e) = &self.update {
-                ui.label(RichText::new(format!("Install failed: {e}")).color(WARN));
-            }
-            match &self.latest {
-                Some(r) => match &r.full_zip {
-                    Some(full) => {
-                        ui.horizontal(|ui| {
-                            let button = Button::new(
-                                RichText::new(format!("Install {}", r.version))
-                                    .size(17.0)
-                                    .family(crate::theme::display())
-                                    .color(ON_ACCENT),
-                            )
-                            .fill(ACCENT)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(14)
-                            .min_size(vec2(0.0, 52.0));
-                            install = ui.add(button).clicked();
-                            let build = if WINDOWS {
-                                format!("{} build · ", r.build.label())
-                            } else {
-                                String::new()
-                            };
-                            ui.label(
-                                RichText::new(format!(
-                                    "{build}{} · into {}",
-                                    size(full.size),
-                                    target.display()
-                                ))
-                                .monospace()
-                                .size(12.0)
-                                .color(MUTED),
-                            );
-                        });
-                    }
-                    None => {
-                        ui.label(
-                            RichText::new(format!(
-                                "{} has no FULL package for {}.",
-                                r.version,
-                                r.build.label()
-                            ))
-                            .color(WARN),
-                        );
-                    }
-                },
-                None if self.checking => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(RichText::new("Looking up the latest release…").color(MUTED));
+                    ui.horizontal_wrapped(|ui| {
+                        badge(ui, "UP TO DATE", OK);
+                        ui.label(card_heading(&format!("What's in {}", release.version)));
                     });
-                }
-                None => {
-                    if let Some(e) = &self.check_error {
-                        ui.label(RichText::new(format!("Could not reach GitHub: {e}")).color(WARN));
-                    }
-                    retry = ui.button("Try again").clicked();
-                }
+                    highlights(ui, &release.notes);
+                    ui.add_space(4.0);
+                    ui.hyperlink_to(
+                        RichText::new("Release page").size(13.0).strong(),
+                        &release.url,
+                    );
+                });
+                ui.add_space(16.0);
             }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui.button("Install somewhere else…").clicked() {
-                    pick = Some(Pick::InstallParent);
-                }
-                if ui.button("I already have larp…").clicked() {
-                    pick = Some(Pick::LarpDir);
-                }
-            });
-        });
-        if install {
-            self.start_install(target);
         }
-        if retry {
-            self.check_updates();
-        }
-        if let Some(p) = pick {
-            self.pick(p);
-        }
+        self.system_card(ui);
+        ui.add_space(12.0);
+        self.check_row(ui);
     }
 
     fn update_card(&mut self, ui: &mut Ui, release: &Release) {
@@ -862,78 +880,38 @@ impl GantryApp {
             .and_then(|d| update::pick_asset(release, d));
         let mut start = false;
         card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    let title = if fresh {
-                        format!("Install {}", release.version)
-                    } else if switching {
-                        format!("Switch to the {} build", release.build.label())
-                    } else {
-                        format!("{} is out", release.version)
-                    };
-                    ui.label(
-                        RichText::new(title)
-                            .size(20.0)
-                            .family(crate::theme::display())
-                            .color(TEXT),
-                    );
-                    if let Some(a) = asset {
-                        let kind = if a.name.contains("UPDATE") {
-                            "UPDATE"
-                        } else {
-                            "FULL"
-                        };
-                        let mut line = format!("{kind} package · {}", size(a.size));
-                        if switching {
-                            line = format!("{} · {line}", release.version);
-                        } else if WINDOWS {
-                            line = format!("{} build · {line}", release.build.label());
-                        }
-                        ui.label(RichText::new(line).color(MUTED));
-                    }
-                    if switching {
-                        ui.label(RichText::new(self.build_reason()).size(12.0).color(MUTED));
-                    }
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    match &self.update {
-                        UpdateState::Running { frac, .. } => {
-                            ui.label(
-                                RichText::new(format!("{:.0}%", frac * 100.0))
-                                    .monospace()
-                                    .color(ACCENT),
-                            );
-                        }
-                        _ => {
-                            let label = if fresh {
-                                "Install"
-                            } else if switching {
-                                "Switch now"
-                            } else {
-                                "Update now"
-                            };
-                            let button = Button::new(
-                                RichText::new(label)
-                                    .family(crate::theme::semibold())
-                                    .color(ACCENT),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::new(1.0, ACCENT))
-                            .min_size(vec2(0.0, 44.0));
-                            let enabled = asset.is_some() && self.game.is_none();
-                            start = ui
-                                .add_enabled(enabled, button)
-                                .on_disabled_hover_text("Close the game first")
-                                .clicked();
-                        }
-                    }
-                });
+            ui.horizontal_wrapped(|ui| {
+                badge(ui, if switching { "SWITCH" } else { "NEW" }, GOLD);
+                let title = if fresh {
+                    format!("Install {}", release.version)
+                } else if switching {
+                    format!("The {} build", release.build.label())
+                } else {
+                    format!("{} is out", release.version)
+                };
+                ui.label(card_heading(&title));
             });
-
+            if let Some(a) = asset {
+                let kind = if a.name.contains("UPDATE") {
+                    "UPDATE"
+                } else {
+                    "FULL"
+                };
+                let mut line = format!("{kind} package · {} · SHA-256 checked", size(a.size));
+                if switching {
+                    line = format!("{} · {line}", release.version);
+                } else if WINDOWS {
+                    line = format!("{} build · {line}", release.build.label());
+                }
+                ui.label(RichText::new(line).monospace().size(12.0).color(MUTED));
+            }
+            if switching {
+                ui.label(RichText::new(self.build_reason()).size(12.0).color(MUTED));
+            }
             match &self.update {
                 UpdateState::Running { stage, frac } => {
-                    ui.add_space(4.0);
-                    ui.add(ProgressBar::new(*frac).fill(ACCENT).desired_height(4.0));
+                    ui.add_space(6.0);
+                    progress(ui, &self.art, *frac);
                     ui.label(RichText::new(stage).monospace().size(12.0).color(MUTED));
                 }
                 UpdateState::Failed(e) => {
@@ -941,14 +919,38 @@ impl GantryApp {
                 }
                 UpdateState::Idle => {}
             }
-
-            ui.add_space(6.0);
-            ScrollArea::vertical()
-                .id_salt("notes")
-                .max_height(240.0)
-                .show(ui, |ui| notes(ui, &release.notes));
+            highlights(ui, &release.notes);
             ui.add_space(4.0);
-            ui.hyperlink_to("Release page", &release.url);
+            ui.horizontal(|ui| {
+                if !self.update_running() {
+                    let label = if fresh {
+                        "Install"
+                    } else if switching {
+                        "Switch now"
+                    } else {
+                        "Update now"
+                    };
+                    let button = Button::new(
+                        RichText::new(label)
+                            .family(theme::semibold())
+                            .size(15.0)
+                            .color(TEXT),
+                    )
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::new(1.5, PINK))
+                    .corner_radius(12)
+                    .min_size(vec2(0.0, 44.0));
+                    let enabled = asset.is_some() && self.game.is_none();
+                    start = ui
+                        .add_enabled(enabled, button)
+                        .on_disabled_hover_text("Close the game first")
+                        .clicked();
+                }
+                ui.hyperlink_to(
+                    RichText::new("Release page").size(13.0).strong(),
+                    &release.url,
+                );
+            });
         });
         if start {
             self.start_update();
@@ -966,46 +968,16 @@ impl GantryApp {
         }
     }
 
-    fn play_row(&mut self, ui: &mut Ui) {
-        let running = self.game.is_some();
-        let ready = self.larp_dir().is_some()
-            && self.game_exe.is_some()
-            && !running
-            && !self.update_running();
-        ui.horizontal(|ui| {
-            let text = if running { "Running…" } else { "Play" };
-            if icons::play_button(ui, text, ready).clicked() {
-                self.launch();
-            }
-        });
-
-        if self.game_exe.is_none() {
-            ui.label(RichText::new("Choose the game in the Game card first.").color(WARN));
-        } else if let Some(last) = self.last_run.clone() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(last).color(MUTED));
-                if ui.small_button("Open log").clicked() {
-                    open(&self.paths.run_log());
-                }
-            });
-        }
-    }
-
-    fn side(&mut self, ui: &mut Ui) {
+    fn system_card(&mut self, ui: &mut Ui) {
         let mut refresh = false;
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("System")
-                        .size(16.0)
-                        .family(crate::theme::display())
-                        .color(TEXT),
-                );
+                ui.label(card_title("System", TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.checks_loading {
                         ui.spinner();
                     } else {
-                        refresh = icons::icon_button(ui, Icon::Refresh, 28.0, false)
+                        refresh = icons::icon_button(ui, Icon::Refresh, 32.0, false)
                             .on_hover_text(if WINDOWS {
                                 "Check again"
                             } else {
@@ -1025,10 +997,10 @@ impl GantryApp {
                 let r = ui.available_rect_before_wrap();
                 ui.painter()
                     .hline(r.x_range(), r.top() + 2.0, Stroke::new(1.0, DIVIDER));
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    dot(ui, if check.ok { ACCENT } else { WARN });
-                    ui.label(RichText::new(check.name).color(BODY));
+                    dot(ui, if check.ok { OK } else { WARN });
+                    ui.label(RichText::new(check.name).size(14.0).color(BODY));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add(
                             egui::Label::new(
@@ -1043,52 +1015,297 @@ impl GantryApp {
                     });
                 });
             }
+            self.setup_status(ui);
         });
         if refresh {
             self.refresh_checks();
         }
-        self.setup_status(ui);
+    }
 
-        ui.add_space(16.0);
-        let mut change = false;
-        card(ui, |ui| {
-            ui.label(
-                RichText::new("Game")
-                    .size(16.0)
-                    .family(crate::theme::display())
-                    .color(TEXT),
-            );
-            match &self.game_exe {
-                Some(exe) => ui.label(RichText::new(exe).monospace().size(12.0).color(MUTED)),
-                None => ui.label(RichText::new("Not chosen").color(WARN)),
-            };
-            change = ui.button("Change…").clicked();
-        });
-        if change {
-            self.pick(Pick::GameExe);
-        }
-
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            let enabled = !self.checking;
-            if ui
-                .add_enabled_ui(enabled, |ui| {
-                    icons::icon_link(ui, Icon::Refresh, "Check for updates", TEXT)
+    /// "Check for updates" and what the last check found.
+    fn check_row(&mut self, ui: &mut Ui) {
+        let up_to_date =
+            self.latest.is_some() && self.installed.is_some() && !self.update_available();
+        let mut check = false;
+        ui.horizontal_wrapped(|ui| {
+            check = ui
+                .add_enabled_ui(!self.checking, |ui| {
+                    icons::icon_link(ui, Icon::Refresh, "Check for updates", TEXT, GOLD)
                 })
                 .inner
+                .clicked();
+            let (text, color) = if self.checking {
+                ("· checking…".to_owned(), MUTED)
+            } else if self.check_error.is_some() {
+                ("· the check failed".to_owned(), WARN)
+            } else if up_to_date && let Some(t) = self.last_checked {
+                (format!("· up to date, checked {}", ago(t)), OK)
+            } else if let Some(t) = self.last_checked {
+                (format!("· checked {}", ago(t)), MUTED)
+            } else {
+                ("· not checked yet".to_owned(), MUTED)
+            };
+            ui.label(RichText::new(text).size(12.0).color(color));
+        });
+        if let Some(e) = &self.check_error {
+            ui.label(RichText::new(e).size(12.0).color(WARN));
+        }
+        if check {
+            self.check_updates();
+        }
+    }
+
+    /// No larp yet: the first-run screen.
+    fn get_larp(&mut self, ui: &mut Ui) {
+        let default_dir = self.paths.default_install_dir();
+        let target = self.config.larp_dir.clone().unwrap_or(default_dir);
+        let mut pick = None;
+        let mut install = false;
+        let mut retry = false;
+
+        let w = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(vec2(w, 440.0), Sense::hover());
+        let scene = Scene {
+            horizon: 0.76,
+            sun: ((w * 0.88 - 120.0) / w, 0.24 + 120.0 / 440.0, 240.0),
+            palms: vec![Palm {
+                foot: ((w * 0.97 - 170.0 + 0.52 * 170.0) / w, 0.78),
+                height: 272.0,
+                mirrored: true,
+            }],
+        };
+        self.art.paint_scene(ui.painter(), rect, 28, &scene);
+        let panel_w = w.min(640.0);
+        ui.painter().add(art::scrim(
+            Rect::from_min_size(rect.min, vec2(panel_w, rect.height())),
+            false,
+            &[(0.0, 0.72), (0.6, 0.42), (1.0, 0.0)],
+        ));
+
+        let content = Rect::from_min_max(
+            pos2(rect.left() + 44.0, rect.top() + 40.0),
+            pos2(rect.left() + panel_w - 44.0, rect.bottom() - 44.0),
+        );
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(content)
+                .layout(Layout::bottom_up(Align::Min)),
+            |ui| {
+                // Bottom up: the action first.
+                ui.spacing_mut().item_spacing.y = 14.0;
+                if let UpdateState::Running { .. } = &self.update {
+                    sunset_button(ui, &self.art, "INSTALLING…", 24.0, 60.0, false, false);
+                } else {
+                    match &self.latest {
+                        Some(r) => match &r.full_zip {
+                            Some(full) => {
+                                ui.horizontal(|ui| {
+                                    let label = format!("INSTALL {}", r.version).to_uppercase();
+                                    install = sunset_button(ui, &self.art, &label, 24.0, 60.0, true, false)
+                                        .clicked();
+                                    let build = if WINDOWS {
+                                        format!("{} build · ", r.build.label())
+                                    } else {
+                                        String::new()
+                                    };
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{build}FULL package · {}\ninto {}",
+                                            size(full.size),
+                                            target.display()
+                                        ))
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(BODY),
+                                    );
+                                });
+                            }
+                            None => {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} has no FULL package for {}.",
+                                        r.version,
+                                        r.build.label()
+                                    ))
+                                    .color(WARN),
+                                );
+                            }
+                        },
+                        None if self.checking => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(
+                                    RichText::new("Looking up the latest release…").color(BODY),
+                                );
+                            });
+                        }
+                        None => {
+                            retry = ui.button("Try again").clicked();
+                            if let Some(e) = &self.check_error {
+                                ui.label(
+                                    RichText::new(format!("Could not reach GitHub: {e}"))
+                                        .color(WARN),
+                                );
+                            }
+                        }
+                    }
+                }
+                if let Some(d) = &self.config.larp_dir {
+                    ui.label(
+                        RichText::new(format!("{} has no larp in it yet.", d.display()))
+                            .color(WARN),
+                    );
+                }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(if WINDOWS {
+                            "Gantry downloads the latest Windows release for your GPU (NVIDIA or AMD Radeon) from GitHub and checks it against its SHA-256. Then choose the game, and play."
+                        } else {
+                            "Gantry downloads the latest Linux / Proton release from GitHub, checks it against its SHA-256, and sets up the Proton prefix, DLSS and d3dcompiler for you."
+                        })
+                        .size(16.0)
+                        .color(hex(0xE4DCF5)),
+                    )
+                    .wrap(),
+                );
+                ui.label(
+                    RichText::new("GET LARP")
+                        .size(88.0)
+                        .family(theme::display())
+                        .color(TEXT),
+                );
+                ui.label(eyebrow("First run"));
+            },
+        );
+
+        ui.add_space(20.0);
+        let steps: &[(&str, &str, &str, Color32)] = if WINDOWS {
+            &[
+                (
+                    "01",
+                    "Download",
+                    "The FULL zip for your GPU from larp's GitHub releases.",
+                    LINK,
+                ),
+                (
+                    "02",
+                    "Verify",
+                    "bin/larp.exe must match the SHA-256 in BUILD.txt.",
+                    hex(0xFF8A5C),
+                ),
+                (
+                    "03",
+                    "Choose the game",
+                    "Point Gantry at the game in Settings, then play.",
+                    OK,
+                ),
+            ]
+        } else {
+            &[
+                (
+                    "01",
+                    "Download",
+                    "The FULL zip from larp's GitHub releases.",
+                    LINK,
+                ),
+                (
+                    "02",
+                    "Verify",
+                    "bin/larp.exe must match the SHA-256 in BUILD.txt.",
+                    hex(0xFF8A5C),
+                ),
+                (
+                    "03",
+                    "Set up Proton",
+                    "linux/setup.sh makes the prefix and installs DLSS.",
+                    hex(0xFFB347),
+                ),
+                (
+                    "04",
+                    "Fix d3dcompiler",
+                    "A Windows 10+ d3dcompiler_47.dll from your Steam libraries, so ray tracing works.",
+                    OK,
+                ),
+            ]
+        };
+        ui.columns(steps.len(), |cols| {
+            for (col, (n, title, text, color)) in cols.iter_mut().zip(steps) {
+                card(col, |ui| {
+                    ui.label(
+                        RichText::new(*n)
+                            .size(34.0)
+                            .family(theme::display())
+                            .color(*color),
+                    );
+                    ui.label(
+                        RichText::new(*title)
+                            .size(16.0)
+                            .family(theme::bold())
+                            .color(TEXT),
+                    );
+                    ui.add(egui::Label::new(RichText::new(*text).size(14.0).color(BODY)).wrap());
+                });
+            }
+        });
+
+        match &self.update {
+            UpdateState::Running { stage, frac } => {
+                ui.add_space(16.0);
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Installing")
+                                .size(16.0)
+                                .family(theme::bold())
+                                .color(TEXT),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{:.0}%", frac * 100.0))
+                                    .monospace()
+                                    .size(13.0)
+                                    .color(GOLD),
+                            );
+                        });
+                    });
+                    progress(ui, &self.art, *frac);
+                    ui.label(RichText::new(stage).monospace().size(12.0).color(MUTED));
+                });
+            }
+            UpdateState::Failed(e) => {
+                ui.add_space(16.0);
+                card(ui, |ui| {
+                    ui.label(RichText::new(format!("Install failed: {e}")).color(WARN));
+                });
+            }
+            UpdateState::Idle => {}
+        }
+
+        ui.add_space(16.0);
+        ui.horizontal(|ui| {
+            if ui.button("Install somewhere else…").clicked() {
+                pick = Some(Pick::InstallParent);
+            }
+            if ui
+                .add(
+                    Button::new("I already have larp…")
+                        .fill(Color32::TRANSPARENT)
+                        .min_size(vec2(0.0, 44.0)),
+                )
                 .clicked()
             {
-                self.check_updates();
+                pick = Some(Pick::LarpDir);
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .checkbox(&mut self.config.check_on_startup, "On startup")
-                    .changed()
-                {
-                    self.save_config();
-                }
-            });
         });
+        if install {
+            self.start_install(target);
+        }
+        if retry {
+            self.check_updates();
+        }
+        if let Some(p) = pick {
+            self.pick(p);
+        }
     }
 
     /// Setup progress, its outcome, and the button that fixes what the
@@ -1115,7 +1332,7 @@ impl GantryApp {
             }
             SetupState::Done(msg) => {
                 ui.add_space(8.0);
-                ui.label(RichText::new(msg).size(12.0).color(ACCENT));
+                ui.label(RichText::new(msg).size(12.0).color(OK));
             }
             SetupState::Failed(e) => {
                 ui.add_space(8.0);
@@ -1151,39 +1368,95 @@ impl GantryApp {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
-        ui.set_max_width(760.0);
-        ui.label(
-            RichText::new("Settings")
-                .size(28.0)
-                .family(crate::theme::display())
-                .color(TEXT),
-        );
-        ui.add_space(16.0);
+        let avail = ui.available_width();
+        let width = avail.min(1040.0);
+        ui.horizontal(|ui| {
+            ui.add_space((avail - width) / 2.0);
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    let title = ui.label(
+                        RichText::new("SETTINGS")
+                            .size(64.0)
+                            .family(theme::display())
+                            .color(TEXT),
+                    );
+                    // To the column's right edge, its bottom 7 above the
+                    // title's baseline (Anton at 64 sits 20 above the
+                    // label's bottom), as the design has it.
+                    let r = title.rect;
+                    let right = ui.max_rect().right();
+                    if right - r.right() - 18.0 > 60.0 {
+                        let bar = Rect::from_min_max(
+                            pos2(r.right() + 18.0, r.bottom() - 41.0),
+                            pos2(right, r.bottom() - 27.0),
+                        );
+                        self.art.paint_stripes(ui.painter(), bar);
+                    }
+                });
+                ui.add_space(16.0);
 
-        let mut action: Option<Action> = None;
+                let mut action: Option<Action> = None;
+                if width >= 860.0 {
+                    ui.columns(2, |cols| {
+                        let [left, right] = cols else { return };
+                        self.larp_folder_section(left, &mut action);
+                        if WINDOWS {
+                            self.build_section(left, &mut action);
+                        } else {
+                            self.proton_section(left, &mut action);
+                        }
+                        self.updates_section(left, &mut action);
+                        self.game_section(right, &mut action);
+                        self.playing_section(right, &mut action);
+                        self.files_section(right);
+                    });
+                } else {
+                    self.larp_folder_section(ui, &mut action);
+                    self.game_section(ui, &mut action);
+                    if WINDOWS {
+                        self.build_section(ui, &mut action);
+                    } else {
+                        self.proton_section(ui, &mut action);
+                    }
+                    self.playing_section(ui, &mut action);
+                    self.updates_section(ui, &mut action);
+                    self.files_section(ui);
+                }
+                if let Some(action) = action {
+                    action(self);
+                }
+            });
+        });
+    }
 
-        section(ui, "Larp folder", |ui| {
+    fn larp_folder_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
+        section(ui, "Larp folder", CORAL, |ui| {
             let text = self
                 .config
                 .larp_dir
                 .as_ref()
                 .map_or("Not chosen".to_owned(), |d| d.display().to_string());
-            ui.label(RichText::new(text).monospace().color(BODY));
+            ui.label(RichText::new(text).monospace().size(13.0).color(BODY));
             ui.horizontal(|ui| {
                 if ui.button("Choose…").clicked() {
-                    action = Some(Box::new(|app: &mut Self| app.pick(Pick::LarpDir)));
+                    *action = Some(Box::new(|app: &mut Self| app.pick(Pick::LarpDir)));
                 }
                 if let Some(dir) = &self.config.larp_dir
-                    && ui.button("Open").clicked()
+                    && ui
+                        .add(Button::new("Open").fill(Color32::TRANSPARENT))
+                        .clicked()
                 {
                     open(dir);
                 }
             });
         });
+    }
 
-        section(ui, "Game", |ui| {
+    fn game_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
+        section(ui, "Game", CORAL, |ui| {
             let text = self.game_exe.clone().unwrap_or_else(|| "Not chosen".into());
-            ui.label(RichText::new(text).monospace().color(BODY));
+            ui.label(RichText::new(text).monospace().size(13.0).color(BODY));
             let saved = if WINDOWS {
                 "Saved as the game's folder in game-dir.txt, in the Larp folder".to_owned()
             } else {
@@ -1191,17 +1464,13 @@ impl GantryApp {
             };
             ui.label(RichText::new(saved).size(12.0).color(MUTED));
             if ui.button("Change…").clicked() {
-                action = Some(Box::new(|app: &mut Self| app.pick(Pick::GameExe)));
+                *action = Some(Box::new(|app: &mut Self| app.pick(Pick::GameExe)));
             }
         });
+    }
 
-        if WINDOWS {
-            self.build_section(ui, &mut action);
-        } else {
-            self.proton_section(ui, &mut action);
-        }
-
-        section(ui, "While playing", |ui| {
+    fn playing_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
+        section(ui, "While playing", OK, |ui| {
             if ui
                 .checkbox(
                     &mut self.config.tray_while_playing,
@@ -1209,7 +1478,7 @@ impl GantryApp {
                 )
                 .changed()
             {
-                action = Some(Box::new(|app: &mut Self| app.save_config()));
+                *action = Some(Box::new(|app: &mut Self| app.save_config()));
             }
             ui.label(
                 RichText::new(
@@ -1219,8 +1488,10 @@ impl GantryApp {
                 .color(MUTED),
             );
         });
+    }
 
-        section(ui, "Updates", |ui| {
+    fn updates_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
+        section(ui, "Updates", GOLD, |ui| {
             if ui
                 .checkbox(
                     &mut self.config.check_on_startup,
@@ -1228,10 +1499,10 @@ impl GantryApp {
                 )
                 .changed()
             {
-                action = Some(Box::new(|app: &mut Self| app.save_config()));
+                *action = Some(Box::new(|app: &mut Self| app.save_config()));
             }
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Source:").color(MUTED));
+                ui.label(RichText::new("Source:").color(BODY));
                 ui.hyperlink_to("gamingwithhomie/larp releases", release::RELEASES_PAGE);
             });
             ui.label(
@@ -1243,9 +1514,11 @@ impl GantryApp {
                 .color(MUTED),
             );
         });
+    }
 
-        section(ui, "Files", |ui| {
-            ui.horizontal(|ui| {
+    fn files_section(&mut self, ui: &mut Ui) {
+        section(ui, "Files", GOLD, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 if WINDOWS {
                     if let Some(dir) = self.larp_dir()
                         && ui
@@ -1263,19 +1536,17 @@ impl GantryApp {
                 }
             });
         });
-
-        if let Some(action) = action {
-            action(self);
-        }
     }
 
     /// Windows: the NVIDIA or the AMD Radeon build, by the GPU or by choice.
     fn build_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
-        section(ui, "Build", |ui| {
+        section(ui, "Build", CORAL, |ui| {
             let current = self.config.windows_build;
             let auto = match build::gpus_if_known() {
                 Some(gpus) => match build::main_gpu(gpus) {
-                    Some(gpu) => format!("Auto: {} ({})", build::for_gpus(gpus).label(), gpu.name),
+                    Some(gpu) => {
+                        format!("Auto: {} ({})", build::for_gpus(gpus).label(), gpu.name)
+                    }
                     None => format!("Auto: {}", build::for_gpus(gpus).label()),
                 },
                 None => "Auto (by your GPU)".to_owned(),
@@ -1288,7 +1559,7 @@ impl GantryApp {
             let mut picked: Option<Option<Build>> = None;
             egui::ComboBox::from_id_salt("build")
                 .selected_text(label(current))
-                .width(460.0)
+                .width(ui.available_width().min(460.0))
                 .show_ui(ui, |ui| {
                     for choice in [None, Some(Build::Nvidia), Some(Build::Amd)] {
                         if ui
@@ -1322,7 +1593,7 @@ impl GantryApp {
     }
 
     fn proton_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
-        section(ui, "Proton", |ui| {
+        section(ui, "Proton", CORAL, |ui| {
             let current = self.proton_path.clone();
             let selected = current
                 .as_deref()
@@ -1332,7 +1603,7 @@ impl GantryApp {
             let mut choice: Option<Option<String>> = None;
             egui::ComboBox::from_id_salt("proton")
                 .selected_text(selected)
-                .width(460.0)
+                .width(ui.available_width().min(460.0))
                 .show_ui(ui, |ui| {
                     if ui
                         .selectable_label(current.is_none(), "Auto-detect (run.sh picks one)")
@@ -1391,24 +1662,27 @@ impl eframe::App for GantryApp {
         ui.ctx()
             .request_repaint_after(Duration::from_secs(if busy { 1 } else { 30 }));
 
-        let header = Panel::top("header")
+        Panel::top("header")
             .resizable(false)
             .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(GROUND)
-                    .inner_margin(Margin::symmetric(32, 14)),
-            )
+            .frame(Frame::new().fill(GROUND).inner_margin(Margin {
+                left: 28,
+                right: 28,
+                top: 16,
+                bottom: 0,
+            }))
             .show(ui, |ui| self.header(ui));
-        let r = header.response.rect;
-        ui.painter()
-            .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, DIVIDER));
 
         match self.view {
             View::Home => self.home(ui),
             View::Settings => {
                 CentralPanel::default()
-                    .frame(Frame::new().fill(GROUND).inner_margin(Margin::same(32)))
+                    .frame(Frame::new().fill(GROUND).inner_margin(Margin {
+                        left: 28,
+                        right: 28,
+                        top: 18,
+                        bottom: 36,
+                    }))
                     .show(ui, |ui| {
                         ScrollArea::vertical()
                             .auto_shrink(false)
@@ -1421,27 +1695,40 @@ impl eframe::App for GantryApp {
 
 // ---- widgets -----------------------------------------------------------
 
-/// The gantry mark: a tower with two arms, in the accent colour.
+/// Card titles of the first Settings column: a coral between pink and orange.
+const CORAL: Color32 = hex(0xFF8A5C);
+
+/// The gantry mark: a tower with two arms, gold at the top to pink below.
 fn wordmark(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 22.0), Sense::hover());
-    let o = rect.min + vec2(0.0, 1.0);
-    let p = |x: f32, y: f32| pos2(o.x + x, o.y + y);
-    let stroke = Stroke::new(2.2, ACCENT);
+    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 26.0), Sense::hover());
+    let o = rect.min;
+    let k = 22.0 / 18.0;
+    let p = |x: f32, y: f32| pos2(o.x + x * k, o.y + y * k);
+    let shade = |y: f32| theme::mix(GOLD, PINK, y / 22.0);
     let painter = ui.painter();
-    painter.line_segment([p(2.0, 20.0), p(2.0, 2.0)], stroke);
-    painter.line_segment([p(1.0, 2.0), p(16.0, 2.0)], stroke);
-    painter.line_segment([p(2.0, 8.0), p(10.0, 8.0)], stroke);
-    painter.line_segment([p(2.0, 14.0), p(7.0, 14.0)], stroke);
+    let w = 2.4 * k;
+    let n = 8;
+    for i in 0..n {
+        let (y0, y1) = (
+            2.0 + 18.0 * i as f32 / n as f32,
+            2.0 + 18.0 * (i + 1) as f32 / n as f32,
+        );
+        painter.line_segment([p(2.0, y0), p(2.0, y1)], Stroke::new(w, shade(y0)));
+    }
+    for (y, x1) in [(2.0, 16.0), (8.0, 10.0), (14.0, 7.0)] {
+        painter.line_segment([p(1.0, y), p(x1, y)], Stroke::new(w, shade(y)));
+    }
 }
 
-fn chip(ui: &mut Ui, text: &str) {
+fn chip(ui: &mut Ui, text: &str) -> egui::Response {
     Frame::new()
         .stroke(Stroke::new(1.0, RAISED))
         .corner_radius(255)
         .inner_margin(Margin::symmetric(12, 6))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).monospace().size(12.0).color(MUTED));
-        });
+            ui.label(RichText::new(text).monospace().size(12.0).color(BODY));
+        })
+        .response
 }
 
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -1449,26 +1736,72 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .fill(SURFACE)
         .stroke(Stroke::new(1.0, RAISED))
         .corner_radius(CARD_RADIUS)
-        .inner_margin(Margin::symmetric(22, 20))
+        .inner_margin(Margin::same(22))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            add(ui)
+            // Left-aligned and not justified, also inside `ui.columns`
+            // (justified text spreads its letters where a path wraps).
+            ui.with_layout(Layout::top_down(Align::Min), add).inner
         })
         .inner
 }
 
-fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+/// A Settings card: a small-capitals title in `color`, then its controls.
+fn section(ui: &mut Ui, title: &str, color: Color32, add: impl FnOnce(&mut Ui)) {
     card(ui, |ui| {
-        ui.label(
-            RichText::new(title)
-                .size(16.0)
-                .family(crate::theme::display())
-                .color(TEXT),
-        );
+        ui.label(card_title(title, color));
         ui.add_space(2.0);
         add(ui);
     });
-    ui.add_space(12.0);
+    ui.add_space(16.0);
+}
+
+/// Small capitals: card titles.
+fn card_title(text: &str, color: Color32) -> RichText {
+    RichText::new(text.to_uppercase())
+        .size(15.0)
+        .family(theme::bold())
+        .color(color)
+        .extra_letter_spacing(1.4)
+}
+
+/// The release card's heading, in Anton.
+fn card_heading(text: &str) -> RichText {
+    RichText::new(text.to_uppercase())
+        .size(30.0)
+        .family(theme::display())
+        .color(TEXT)
+        .extra_letter_spacing(0.6)
+}
+
+/// The gold line above a big heading.
+fn eyebrow(text: &str) -> RichText {
+    RichText::new(text.to_uppercase())
+        .size(12.0)
+        .family(theme::semibold())
+        .color(GOLD)
+        .extra_letter_spacing(2.2)
+}
+
+/// A small filled label: NEW, UP TO DATE.
+fn badge(ui: &mut Ui, text: &str, fill: Color32) {
+    let galley = egui::WidgetText::from(
+        RichText::new(text)
+            .size(11.0)
+            .family(theme::bold())
+            .color(ON_SUNSET)
+            .extra_letter_spacing(1.5),
+    )
+    .into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(16.0, 8.0), Sense::hover());
+    ui.painter().rect_filled(rect, 6, fill);
+    ui.painter()
+        .galley(rect.min + vec2(8.0, 4.0), galley, ON_SUNSET);
 }
 
 fn dot(ui: &mut Ui, color: Color32) {
@@ -1476,92 +1809,139 @@ fn dot(ui: &mut Ui, color: Color32) {
     ui.painter().circle_filled(rect.center(), 4.0, color);
 }
 
-/// Release notes are Markdown; this shows the readable part (headings,
-/// bullets, text) and drops what only makes sense on GitHub.
-fn notes(ui: &mut Ui, body: &str) {
-    for line in note_lines(body) {
-        match line {
-            Note::Heading(h) => {
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(h)
-                        .size(15.0)
-                        .family(crate::theme::semibold())
-                        .color(TEXT),
-                );
-            }
-            Note::Bullet(depth, text) => {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.add_space(depth as f32 * 18.0);
-                    ui.label(RichText::new("•").color(MUTED));
-                    ui.add(egui::Label::new(RichText::new(text).color(BODY)).wrap());
-                });
-            }
-            Note::Quote(text) => {
-                ui.label(RichText::new(text).color(MUTED));
-            }
-            Note::Text(text) => {
-                ui.label(RichText::new(text).color(BODY));
-            }
+/// The sunset-gradient button (Play, Install): an Anton label, optionally
+/// after a play triangle.
+fn sunset_button(
+    ui: &mut Ui,
+    art: &Art,
+    label: &str,
+    font_size: f32,
+    height: f32,
+    enabled: bool,
+    triangle: bool,
+) -> egui::Response {
+    let font = FontId::new(font_size, theme::display());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), ON_SUNSET);
+    // The design's triangle is 20 wide next to a 28 label, 12 before it.
+    let tri = 20.0 * font_size / 28.0;
+    let icon = if triangle { tri + 12.0 } else { 0.0 };
+    let width = galley.size().x + icon + 80.0 * font_size / 28.0;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
+    if ui.is_rect_visible(rect) {
+        let tint = if enabled {
+            Color32::WHITE
+        } else {
+            Color32::from_gray(110)
+        };
+        ui.painter().add(art.sunset_rect(rect, 18, tint));
+        if enabled && response.hovered() {
+            let light = if response.is_pointer_button_down_on() {
+                Color32::from_black_alpha(30)
+            } else {
+                Color32::from_white_alpha(28)
+            };
+            ui.painter().rect_filled(rect, 18, light);
         }
+        let left = rect.center().x - (icon + galley.size().x) / 2.0;
+        if triangle {
+            // The design's path: M2 2 l16 9 -16 9 in a 20 × 22 box.
+            let (x, y, u) = (left, rect.center().y, tri / 20.0);
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(x + 2.0 * u, y - 9.0 * u),
+                    pos2(x + 18.0 * u, y),
+                    pos2(x + 2.0 * u, y + 9.0 * u),
+                ],
+                ON_SUNSET,
+                Stroke::NONE,
+            ));
+        }
+        ui.painter().galley(
+            pos2(left + icon, rect.center().y - galley.size().y / 2.0),
+            galley,
+            ON_SUNSET,
+        );
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
     }
 }
 
-#[derive(Debug, PartialEq)]
-enum Note {
-    Heading(String),
-    Bullet(usize, String),
-    Quote(String),
-    Text(String),
+/// A thin sunset-gradient progress bar.
+fn progress(ui: &mut Ui, art: &Art, frac: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    ui.painter().rect_filled(rect, 3, DIVIDER);
+    let filled = Rect::from_min_size(rect.min, vec2(rect.width() * frac.clamp(0.0, 1.0), 6.0));
+    if filled.width() > 0.5 {
+        ui.painter().add(art.sunset_rect(filled, 3, Color32::WHITE));
+    }
+}
+
+/// The card's short list: the notes' bold group titles ("**Shader
+/// translation fixes**"), else their first top-level points, with the
+/// notes' callout (the shader-cache warning) under them.
+fn highlights(ui: &mut Ui, body: &str) {
+    let (points, callout) = note_highlights(body);
+    for point in points {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(2.0);
+            ui.label(RichText::new("•").size(14.0).color(BODY));
+            ui.add(egui::Label::new(RichText::new(point).size(14.0).color(BODY)).wrap());
+        });
+    }
+    if let Some(c) = callout {
+        ui.add(egui::Label::new(RichText::new(c).size(12.0).color(MUTED)).wrap());
+    }
+}
+
+const HIGHLIGHTS: usize = 4;
+
+fn note_highlights(body: &str) -> (Vec<String>, Option<String>) {
+    let mut titles = Vec::new();
+    let mut bullets = Vec::new();
+    let mut callout = None;
+    for raw in body.lines() {
+        let t = raw.trim();
+        if let Some(h) = t.strip_prefix('#') {
+            let lower = h.to_lowercase();
+            if NOTES_STOP_AT.iter().any(|s| lower.contains(s)) {
+                break;
+            }
+        } else if t.len() > 4
+            && t.starts_with("**")
+            && t.ends_with("**")
+            && !t[2..t.len() - 2].contains("**")
+        {
+            titles.push(inline(t));
+        } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))
+            && raw.len() == t.len()
+        {
+            bullets.push(inline(item));
+        } else if let Some(q) = t.strip_prefix('>')
+            && callout.is_none()
+            && !q.trim().is_empty()
+        {
+            callout = Some(inline(q.trim()));
+        }
+    }
+    let mut points = if titles.is_empty() { bullets } else { titles };
+    points.truncate(HIGHLIGHTS);
+    (points, callout)
 }
 
 /// Headings at which the notes turn to downloading and checksums: Gantry
 /// does that part itself, so the rest is left out.
 const NOTES_STOP_AT: [&str; 4] = ["which file", "download", "checksum", "build metadata"];
-
-fn note_lines(body: &str) -> Vec<Note> {
-    let mut out = Vec::new();
-    for (i, raw) in body.lines().enumerate() {
-        let t = raw.trim();
-        if t.is_empty() || t.starts_with('|') || t.chars().all(|c| "-*_=".contains(c)) {
-            continue;
-        }
-        let text = inline(t);
-        if let Some(h) = text.strip_prefix('#') {
-            let h = h.trim_start_matches('#').trim().to_owned();
-            let lower = h.to_lowercase();
-            if NOTES_STOP_AT.iter().any(|s| lower.contains(s)) {
-                break;
-            }
-            // The first heading repeats the release title.
-            if i > 0 || !lower.starts_with("larp") {
-                out.push(Note::Heading(h));
-            }
-        } else if let Some(item) = text
-            .strip_prefix("- ")
-            .or_else(|| text.strip_prefix("* "))
-            .or_else(|| numbered(&text))
-        {
-            let depth = (raw.len() - raw.trim_start().len()) / 2;
-            out.push(Note::Bullet(depth.min(3), item.trim().to_owned()));
-        } else if let Some(q) = text.strip_prefix('>') {
-            let q = q.trim();
-            if !q.is_empty() {
-                out.push(Note::Quote(q.to_owned()));
-            }
-        } else {
-            out.push(Note::Text(text));
-        }
-    }
-    out
-}
-
-/// `1. text` → `text`.
-fn numbered(text: &str) -> Option<&str> {
-    let (n, rest) = text.split_once(". ")?;
-    (!n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).then_some(rest)
-}
 
 /// Strips inline Markdown: bold/italic marks, code ticks, `[text](url)` → `text`.
 fn inline(text: &str) -> String {
@@ -1609,17 +1989,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn notes_keep_the_story_and_drop_github_parts() {
-        let body = "## LARP v1.1.11 — Stable\n\n> **Note:** see [v1.1.8-amd](https://x/y) for AMD.\n\n---\n\n### What's New\n\n- **Big** fix (`#12`)\n  - detail\n1. first\n\n### Which File Should I Download?\n\n- FULL zip\n| a | b |";
+    fn highlights_are_the_group_titles() {
+        let body = "## LARP `v1.2.0` — Shader batch\n\n> **Shader Cache Impact: FULL.** The first start recompiles.\n\n### What's new\n\n**Shader translation fixes**\n- Integer loads (#471).\n  - detail\n\n**Faster shader compilation**\n- Hashing.\n\n### Which file should I download?\n\n**Not this**";
+        let (points, callout) = note_highlights(body);
         assert_eq!(
-            note_lines(body),
-            [
-                Note::Quote("Note: see v1.1.8-amd for AMD.".into()),
-                Note::Heading("What's New".into()),
-                Note::Bullet(0, "Big fix (#12)".into()),
-                Note::Bullet(1, "detail".into()),
-                Note::Bullet(0, "first".into()),
-            ]
+            points,
+            ["Shader translation fixes", "Faster shader compilation"]
         );
+        assert_eq!(
+            callout.as_deref(),
+            Some("Shader Cache Impact: FULL. The first start recompiles.")
+        );
+        // No group titles: the first top-level points.
+        let (points, callout) = note_highlights("- One\n  - nested\n- **Two** (x)\n");
+        assert_eq!(points, ["One", "Two (x)"]);
+        assert_eq!(callout, None);
     }
 }
