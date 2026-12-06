@@ -47,6 +47,13 @@ nix run path:.            # build and run the package
 nix develop -c cargo run  # dev shell
 ```
 
+Install into your profile (adds `gantry`, a desktop entry and its icon), and update after new commits:
+
+```sh
+nix profile add git+file://$PWD
+nix profile upgrade Gantry
+```
+
 Opt-in tests against real data:
 
 ```sh
