@@ -1488,20 +1488,42 @@ impl GantryApp {
         section(ui, "Game", CORAL, |ui| {
             let text = self.game_exe.clone().unwrap_or_else(|| "Not chosen".into());
             ui.label(RichText::new(text).monospace().size(13.0).color(BODY));
-            let saved = if WINDOWS {
-                "Saved as the game's folder in game-dir.txt, in the Larp folder".to_owned()
+            if WINDOWS {
+                ui.label(
+                    RichText::new("Saved as the game's folder in game-dir.txt, in the Larp folder")
+                        .size(12.0)
+                        .color(MUTED),
+                );
+                if ui.button("Change…").clicked() {
+                    *action = Some(Box::new(|app: &mut Self| app.pick(Pick::GameExe)));
+                }
+                return;
+            }
+            // Linux: linux.env is where the game is set (run.sh reads it
+            // too); once it is, Gantry only says so.
+            let env = self.paths.larp_env.display();
+            if self.game_exe.is_some() {
+                ui.label(
+                    RichText::new(format!("Set by {KEY_GAME} in {env}"))
+                        .size(12.0)
+                        .color(MUTED),
+                );
             } else {
-                format!("Saved as {KEY_GAME} in {}", self.paths.larp_env.display())
-            };
-            ui.label(RichText::new(saved).size(12.0).color(MUTED));
-            if ui.button("Change…").clicked() {
-                *action = Some(Box::new(|app: &mut Self| app.pick(Pick::GameExe)));
+                ui.label(
+                    RichText::new(format!("Saved as {KEY_GAME} in {env}"))
+                        .size(12.0)
+                        .color(MUTED),
+                );
+                if ui.button("Choose…").clicked() {
+                    *action = Some(Box::new(|app: &mut Self| app.pick(Pick::GameExe)));
+                }
             }
         });
     }
 
     fn playing_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
         section(ui, "While playing", OK, |ui| {
+            compact(ui);
             if ui
                 .checkbox(
                     &mut self.config.tray_while_playing,
@@ -1511,18 +1533,12 @@ impl GantryApp {
             {
                 *action = Some(Box::new(|app: &mut Self| app.save_config()));
             }
-            ui.label(
-                RichText::new(
-                    "The window comes back when the game exits, or from the tray icon's menu",
-                )
-                .size(12.0)
-                .color(MUTED),
-            );
         });
     }
 
     fn updates_section(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
         section(ui, "Updates", GOLD, |ui| {
+            compact(ui);
             if ui
                 .checkbox(
                     &mut self.config.check_on_startup,
@@ -1538,30 +1554,10 @@ impl GantryApp {
             {
                 *action = Some(Box::new(|app: &mut Self| app.save_and_check_again()));
             }
-            ui.label(
-                RichText::new(format!(
-                    "larp's test builds, such as v1.2.3-linux.1: newer, less tested. {}",
-                    if WINDOWS {
-                        "The AMD build often comes out as one first"
-                    } else {
-                        "The Linux build often comes out as one first"
-                    }
-                ))
-                .size(12.0)
-                .color(MUTED),
-            );
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Source:").color(BODY));
                 ui.hyperlink_to("larpcity/larp releases", release::RELEASES_PAGE);
             });
-            ui.label(
-                RichText::new(format!(
-                    "Before an update, the files it replaces are saved to {}",
-                    self.paths.backup_dir().display()
-                ))
-                .size(12.0)
-                .color(MUTED),
-            );
         });
     }
 
@@ -1668,11 +1664,6 @@ impl GantryApp {
                         }
                     }
                 });
-            ui.label(
-                RichText::new(format!("Saved as {KEY_PROTON} in linux.env"))
-                    .size(12.0)
-                    .color(MUTED),
-            );
             if let Some(choice) = choice {
                 *action = Some(Box::new(move |app: &mut Self| {
                     app.set_env(KEY_PROTON, choice.as_deref());
@@ -1803,6 +1794,12 @@ fn section(ui: &mut Ui, title: &str, color: Color32, add: impl FnOnce(&mut Ui)) 
         add(ui);
     });
     ui.add_space(16.0);
+}
+
+/// Rows of checkboxes and text at their own height, not a button's: for a
+/// card without buttons (each card is a child Ui, so this stays in it).
+fn compact(ui: &mut Ui) {
+    ui.spacing_mut().interact_size.y = 26.0;
 }
 
 /// Small capitals: card titles.
