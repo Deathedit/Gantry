@@ -277,16 +277,22 @@ impl GantryApp {
         }
         self.checking = true;
         let choice = self.config.windows_build;
+        let pre_releases = self.config.pre_releases;
         self.spawn(move || {
             // Windows: asks for the GPUs the first time.
             let build = build::wanted(choice);
-            Msg::Latest(release::fetch_latest(build).map_err(|e| format!("{e:#}")))
+            Msg::Latest(release::fetch_latest(build, pre_releases).map_err(|e| format!("{e:#}")))
         });
     }
 
     /// Windows: install `choice` (None: by the GPU) from now on.
     fn set_build(&mut self, choice: Option<Build>) {
         self.config.windows_build = choice;
+        self.save_and_check_again();
+    }
+
+    /// After a setting that changes which release is wanted.
+    fn save_and_check_again(&mut self) {
         self.save_config();
         self.latest = None;
         if self.checking {
@@ -881,7 +887,13 @@ impl GantryApp {
         let mut start = false;
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                badge(ui, if switching { "SWITCH" } else { "NEW" }, GOLD);
+                if switching {
+                    badge(ui, "SWITCH", GOLD);
+                } else if release.pre_release {
+                    badge(ui, "PRE-RELEASE", theme::ORANGE);
+                } else {
+                    badge(ui, "NEW", GOLD);
+                }
                 let title = if fresh {
                     format!("Install {}", release.version)
                 } else if switching {
@@ -898,8 +910,8 @@ impl GantryApp {
                     "FULL"
                 };
                 let mut line = format!("{kind} package · {} · SHA-256 checked", size(a.size));
-                if switching {
-                    line = format!("{} · {line}", release.version);
+                if switching || release.pre_release {
+                    line = format!("{} · {line}", release.tag);
                 } else if WINDOWS {
                     line = format!("{} build · {line}", release.build.label());
                 }
@@ -1501,6 +1513,24 @@ impl GantryApp {
             {
                 *action = Some(Box::new(|app: &mut Self| app.save_config()));
             }
+            if ui
+                .checkbox(&mut self.config.pre_releases, "Offer pre-releases")
+                .changed()
+            {
+                *action = Some(Box::new(|app: &mut Self| app.save_and_check_again()));
+            }
+            ui.label(
+                RichText::new(format!(
+                    "larp's test builds, such as v1.2.3-linux.1: newer, less tested. {}",
+                    if WINDOWS {
+                        "The AMD build often comes out as one first"
+                    } else {
+                        "The Linux build often comes out as one first"
+                    }
+                ))
+                .size(12.0)
+                .color(MUTED),
+            );
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Source:").color(BODY));
                 ui.hyperlink_to("larpcity/larp releases", release::RELEASES_PAGE);
@@ -1906,8 +1936,13 @@ fn highlights(ui: &mut Ui, body: &str) {
 
 const HIGHLIGHTS: usize = 4;
 
+/// The highlights and the shader-cache callout, from release notes written
+/// either way larp has: bold group titles over their points (v1.2.1), or
+/// points that open with a bold phrase (v1.2.4). Notes in a quote (larp's
+/// "For:" / "Download:" box, a `[!WARNING]`) are not points.
 fn note_highlights(body: &str) -> (Vec<String>, Option<String>) {
     let mut titles = Vec::new();
+    let mut leads = Vec::new();
     let mut bullets = Vec::new();
     let mut callout = None;
     for raw in body.lines() {
@@ -1916,6 +1951,12 @@ fn note_highlights(body: &str) -> (Vec<String>, Option<String>) {
             let lower = h.to_lowercase();
             if NOTES_STOP_AT.iter().any(|s| lower.contains(s)) {
                 break;
+            }
+        } else if let Some(q) = t.strip_prefix('>') {
+            let q = q.trim();
+            let q = q.strip_prefix("- ").unwrap_or(q);
+            if callout.is_none() && q.to_lowercase().contains("shader cache") {
+                callout = Some(sentences(&inline(q), 2));
             }
         } else if t.len() > 4
             && t.starts_with("**")
@@ -1926,23 +1967,49 @@ fn note_highlights(body: &str) -> (Vec<String>, Option<String>) {
         } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))
             && raw.len() == t.len()
         {
+            if let Some(lead) = item
+                .strip_prefix("**")
+                .and_then(|rest| rest.split_once("**"))
+                .map(|(lead, _)| inline(lead).trim_end_matches([':', '.', ' ']).to_owned())
+            {
+                leads.push(lead);
+            }
             bullets.push(inline(item));
-        } else if let Some(q) = t.strip_prefix('>')
-            && callout.is_none()
-            && !q.trim().is_empty()
-        {
-            callout = Some(inline(q.trim()));
         }
     }
-    let mut points = if titles.is_empty() { bullets } else { titles };
+    let mut points = [titles, leads, bullets]
+        .into_iter()
+        .find(|p| !p.is_empty())
+        .unwrap_or_default();
     points.truncate(HIGHLIGHTS);
     (points, callout)
 }
 
-/// Headings at which the notes turn to downloading and checksums: Gantry
-/// does that part itself, so the rest is left out.
-const NOTES_STOP_AT: [&str; 4] = ["which file", "download", "checksum", "build metadata"];
+/// The first `n` sentences of `text`.
+fn sentences(text: &str, n: usize) -> String {
+    let mut end = 0;
+    for _ in 0..n {
+        match text[end..].find(". ") {
+            Some(i) => end += i + 1,
+            None => return text.to_owned(),
+        }
+    }
+    text[..end].to_owned()
+}
 
+/// Headings at which the notes turn from what is new to how to get it,
+/// how it was tested and what is still wrong: no highlights come from there.
+const NOTES_STOP_AT: [&str; 9] = [
+    "which file",
+    "download",
+    "checksum",
+    "build metadata",
+    "how to update",
+    "how this release",
+    "known issues",
+    "reporting",
+    "thank you",
+];
 /// Strips inline Markdown: bold/italic marks, code ticks, `[text](url)` → `text`.
 fn inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -2000,9 +2067,29 @@ mod tests {
             callout.as_deref(),
             Some("Shader Cache Impact: FULL. The first start recompiles.")
         );
-        // No group titles: the first top-level points.
-        let (points, callout) = note_highlights("- One\n  - nested\n- **Two** (x)\n");
-        assert_eq!(points, ["One", "Two (x)"]);
+        // No group titles: the bold openings of the top-level points.
+        let (points, callout) = note_highlights("- One\n  - nested\n- **Two.** (x)\n");
+        assert_eq!(points, ["Two"]);
         assert_eq!(callout, None);
+        // Neither: the points themselves.
+        let (points, _) = note_highlights("- One\n  - nested\n- Two\n");
+        assert_eq!(points, ["One", "Two"]);
+    }
+
+    #[test]
+    fn highlights_of_test_build_notes() {
+        let body = "## LarpCity `v1.2.4-linux`: Linux / Proton [Test]\n\n> - **For:** Linux with Proton.\n> - **Shader cache impact: FULL.** The first start rebuilds the cache once. If it asks Move or Copy, choose **Copy**.\n\n> [!WARNING]\n> **This is a [Test] build.**\n\n### What is new compared with `v1.2.3-linux.1`\n\n- **Now built on the NVIDIA and AMD releases.** It has:\n  - **nested** one;\n- **Shader crash fix for older Protons** (`#100`):\n\n### How this release was checked\n\n- **Not tested:** in-game.\n";
+        let (points, callout) = note_highlights(body);
+        assert_eq!(
+            points,
+            [
+                "Now built on the NVIDIA and AMD releases",
+                "Shader crash fix for older Protons"
+            ]
+        );
+        assert_eq!(
+            callout.as_deref(),
+            Some("Shader cache impact: FULL. The first start rebuilds the cache once.")
+        );
     }
 }

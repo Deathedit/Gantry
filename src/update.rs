@@ -319,7 +319,7 @@ mod live_tests {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = PathBuf::from(dir);
         let cache = dir.with_extension("cache");
-        let release = crate::release::fetch_latest(crate::build::wanted(None)).unwrap();
+        let release = crate::release::fetch_latest(crate::build::wanted(None), false).unwrap();
         let dirs = Dirs {
             larp_dir: &dir,
             cache_dir: &cache,

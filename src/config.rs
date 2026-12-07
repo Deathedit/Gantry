@@ -24,6 +24,8 @@ pub struct Config {
     /// Windows: `"nvidia"` or `"amd"` to install that build whatever the GPU;
     /// unset picks it by the GPUs found.
     pub windows_build: Option<Build>,
+    /// Also offer pre-releases: larp's test builds (`v1.2.3-linux.1`).
+    pub pre_releases: bool,
 }
 
 impl Default for Config {
@@ -33,6 +35,7 @@ impl Default for Config {
             check_on_startup: true,
             tray_while_playing: true,
             windows_build: None,
+            pre_releases: false,
         }
     }
 }

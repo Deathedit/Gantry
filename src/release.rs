@@ -12,6 +12,10 @@ pub const RELEASES_PAGE: &str = "https://github.com/larpcity/larp/releases";
 #[derive(Debug, Clone)]
 pub struct Release {
     pub version: Version,
+    /// The tag as published: `v1.2.3`, `v1.2.3-linux.1`.
+    pub tag: String,
+    /// A test build, published as a GitHub pre-release.
+    pub pre_release: bool,
     /// The build its zips are for.
     pub build: Build,
     pub notes: String,
@@ -36,6 +40,9 @@ struct GhRelease {
     html_url: String,
     draft: bool,
     prerelease: bool,
+    /// ISO 8601, so it orders as text.
+    #[serde(default)]
+    published_at: Option<String>,
     assets: Vec<GhAsset>,
 }
 
@@ -50,10 +57,10 @@ pub fn user_agent() -> String {
     format!("gantry/{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// The newest stable release with a package for `build`. Test branches
-/// (`v1.1.8-amd`), drafts and pre-releases are skipped, so the AMD build starts
-/// at v1.2.0, its first stable release.
-pub fn fetch_latest(build: Build) -> anyhow::Result<Release> {
+/// The newest release with a package for `build`. Drafts are skipped, and
+/// so are pre-releases (larp's test builds: `v1.2.3-linux.1`) unless
+/// `pre_releases`. Of two with the same version, the later published wins.
+pub fn fetch_latest(build: Build, pre_releases: bool) -> anyhow::Result<Release> {
     let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
     let mut resp = ureq::get(&url)
         .header("User-Agent", user_agent())
@@ -66,9 +73,13 @@ pub fn fetch_latest(build: Build) -> anyhow::Result<Release> {
         .context("reading GitHub's release list")?;
 
     list.into_iter()
-        .filter(|r| !r.draft && !r.prerelease)
+        .filter(|r| !r.draft && (pre_releases || !r.prerelease))
         .filter_map(|r| {
-            let version = Version::parse_tag(&r.tag_name)?;
+            let version = if pre_releases {
+                Version::parse_any(&r.tag_name)?
+            } else {
+                Version::parse_tag(&r.tag_name)?
+            };
             let find = |kind: &str| {
                 build.packages().iter().find_map(|package| {
                     let suffix = format!("-{package}-{kind}.zip");
@@ -87,17 +98,29 @@ pub fn fetch_latest(build: Build) -> anyhow::Result<Release> {
             if update_zip.is_none() && full_zip.is_none() {
                 return None;
             }
-            Some(Release {
+            let published = r.published_at.unwrap_or_default();
+            let release = Release {
                 version,
+                tag: r.tag_name,
+                pre_release: r.prerelease,
                 build,
                 notes: r.body.unwrap_or_default(),
                 url: r.html_url,
                 update_zip,
                 full_zip,
-            })
+            };
+            Some((release, published))
         })
-        .max_by_key(|r| r.version)
-        .with_context(|| format!("no stable release has a {} package", build.packages()[0]))
+        .max_by(|(a, pa), (b, pb)| a.version.cmp(&b.version).then_with(|| pa.cmp(pb)))
+        .map(|(release, _)| release)
+        .with_context(|| {
+            let kind = if pre_releases {
+                "release"
+            } else {
+                "stable release"
+            };
+            format!("no {kind} has a {} package", build.packages()[0])
+        })
 }
 
 #[cfg(test)]
@@ -110,11 +133,15 @@ mod tests {
     fn fetches_latest_release() {
         #[allow(deprecated)] // ring: no post-quantum key exchange, which GitHub does not need.
         let _ = rustls::crypto::ring::default_provider().install_default();
-        for build in [Build::Linux, Build::Nvidia, Build::Amd] {
-            let r = fetch_latest(build).unwrap();
+        for (build, pre) in [Build::Linux, Build::Nvidia, Build::Amd]
+            .into_iter()
+            .flat_map(|b| [(b, false), (b, true)])
+        {
+            let r = fetch_latest(build, pre).unwrap();
             println!(
-                "{build:?}: {} update={:?} full={:?}",
+                "{build:?} pre={pre}: {} ({}) update={:?} full={:?}",
                 r.version,
+                r.tag,
                 r.update_zip.as_ref().map(|a| &a.name),
                 r.full_zip.as_ref().map(|a| &a.name)
             );

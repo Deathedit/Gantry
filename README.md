@@ -37,6 +37,16 @@ Gantry's own settings are in `%APPDATA%\gantry\config\config.toml`, its cache (l
 `%LOCALAPPDATA%\gantry\cache`. The exe is not signed, so the first start shows SmartScreen's "Windows protected
 your PC": **More info → Run anyway**.
 
+## Pre-releases
+
+larp publishes some builds as GitHub pre-releases first, tagged after the version they are built on: the
+Linux / Proton and AMD builds of a release are often `[Test]` builds such as `v1.2.4-linux` or
+`v1.2.3-amd.2`. Gantry offers only regular releases unless Settings → Updates → **Offer pre-releases** is on.
+Then it takes the newest release or pre-release with a package for your build. A test build's revision counts
+(`v1.2.3-amd.2` is newer than `v1.2.3-amd.1`, shown as `v1.2.3.2`), and of two with the same version the later
+published wins. Turning it off again does not downgrade: Gantry waits for a regular release newer than the
+installed one.
+
 ## Tray while playing
 
 When the game starts, Gantry closes its window into a tray icon (Settings → While playing turns this off). The
@@ -67,7 +77,7 @@ Linux paths:
 
 | Path | What |
 | --- | --- |
-| `~/.config/gantry/config.toml` | Larp folder, update check on startup, tray while playing |
+| `~/.config/gantry/config.toml` | Larp folder, update check on startup, pre-releases, tray while playing |
 | `~/.config/larp/linux.env` | larp's settings (read by `run.sh`) |
 | `~/.cache/gantry/last-run.log` | output of the last launch |
 | `~/.cache/gantry/backup/` | files the last update replaced |
