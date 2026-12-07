@@ -1,6 +1,6 @@
 # Gantry
 
-A launcher and updater for [larp](https://github.com/gamingwithhomie/larp) on Linux / Proton and Windows, in Rust
+A launcher and updater for [larp](https://github.com/larpcity/larp) on Linux / Proton and Windows, in Rust
 with egui.
 
 - **Updates**: checks larp's GitHub releases on startup (and every 6 hours while open), downloads the

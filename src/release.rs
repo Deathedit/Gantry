@@ -6,8 +6,8 @@ use serde::Deserialize;
 use crate::build::Build;
 use crate::version::Version;
 
-const REPO: &str = "gamingwithhomie/larp";
-pub const RELEASES_PAGE: &str = "https://github.com/gamingwithhomie/larp/releases";
+const REPO: &str = "larpcity/larp";
+pub const RELEASES_PAGE: &str = "https://github.com/larpcity/larp/releases";
 
 #[derive(Debug, Clone)]
 pub struct Release {

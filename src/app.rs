@@ -1503,7 +1503,7 @@ impl GantryApp {
             }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Source:").color(BODY));
-                ui.hyperlink_to("gamingwithhomie/larp releases", release::RELEASES_PAGE);
+                ui.hyperlink_to("larpcity/larp releases", release::RELEASES_PAGE);
             });
             ui.label(
                 RichText::new(format!(
