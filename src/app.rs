@@ -30,6 +30,10 @@ use crate::version::Version;
 
 /// While Gantry stays open, look for a new release this often.
 const AUTO_CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long "Updated to …" stays after an update, and how long it then
+/// takes to fade out.
+const UPDATED_SHOWN: Duration = Duration::from_secs(5);
+const UPDATED_FADE: Duration = Duration::from_millis(800);
 
 const KEY_GAME: &str = "LARP_GAME_EXE";
 const KEY_PROTON: &str = "PROTONPATH";
@@ -94,7 +98,9 @@ pub struct GantryApp {
     check_error: Option<String>,
     last_checked: Option<Instant>,
     update: UpdateState,
-    just_updated: Option<Version>,
+    /// The version just installed, and when: "Updated to …" fades out after
+    /// [`UPDATED_SHOWN`].
+    just_updated: Option<(Version, Instant)>,
 
     report: Report,
     checks_loading: bool,
@@ -517,7 +523,7 @@ impl GantryApp {
                     self.reload_installed();
                     match result {
                         Ok(v) => {
-                            self.just_updated = Some(v);
+                            self.just_updated = Some((v, Instant::now()));
                             self.update = UpdateState::Idle;
                             // Windows needs no setup: no prefix, its own d3dcompiler.
                             if std::mem::take(&mut self.fresh_install) && !WINDOWS {
@@ -837,19 +843,32 @@ impl GantryApp {
                 ui.add_space(16.0);
             }
         } else {
-            if let Some(v) = self.just_updated {
-                let build = match self.installed_build {
-                    Some(b) if WINDOWS => format!(" ({} build)", b.label()),
-                    _ => String::new(),
-                };
-                ui.label(
-                    RichText::new(format!(
-                        "Updated to {v}{build}. The files it replaced are in {}.",
-                        self.paths.backup_dir().display()
-                    ))
-                    .color(OK),
-                );
-                ui.add_space(12.0);
+            if let Some((v, at)) = self.just_updated {
+                let age = at.elapsed();
+                if age >= UPDATED_SHOWN + UPDATED_FADE {
+                    self.just_updated = None;
+                } else {
+                    // Fully there for UPDATED_SHOWN, then fading out.
+                    let fade = age.saturating_sub(UPDATED_SHOWN).as_secs_f32()
+                        / UPDATED_FADE.as_secs_f32();
+                    if age < UPDATED_SHOWN {
+                        ui.ctx().request_repaint_after(UPDATED_SHOWN - age);
+                    } else {
+                        ui.ctx().request_repaint();
+                    }
+                    let build = match self.installed_build {
+                        Some(b) if WINDOWS => format!(" ({} build)", b.label()),
+                        _ => String::new(),
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "Updated to {v}{build}. The files it replaced are in {}.",
+                            self.paths.backup_dir().display()
+                        ))
+                        .color(OK.gamma_multiply(1.0 - fade)),
+                    );
+                    ui.add_space(12.0);
+                }
             }
             if let Some(release) = self
                 .latest
